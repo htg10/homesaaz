@@ -14,6 +14,11 @@ use App\Http\Controllers\FloorWiseSalesController;
 use App\Http\Controllers\StudentDetailsController;
 use App\Http\Controllers\BedOccupancyController;
 use App\Http\Controllers\NewStudentController;
+use App\Http\Controllers\PearlStayController;
+use App\Http\Controllers\PearlPendingRentController;
+use App\Http\Controllers\PearlStudentDetailsController;
+use App\Http\Controllers\PearlBedOccupancyController;
+use App\Http\Controllers\PearlNewStudentController;
 use App\Http\Controllers\ItemStockController;
 use App\Http\Controllers\DocumentDownloadController;
 use App\Http\Controllers\GateEntryController;
@@ -27,6 +32,8 @@ Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
    Route::middleware('throttle:10,1')->group(function () {
        Route::post('/login/otp/send', [AuthController::class, 'sendOtp'])->name('login.otp.send');
        Route::post('/login/otp/verify', [AuthController::class, 'verifyOtp'])->name('login.otp.verify');
+       Route::post('/login/otp/clear', [AuthController::class, 'clearOtp'])->name('login.otp.clear'); 
+       
    });
 
 Route::get('/forgot-password', [AuthController::class, 'showLinkRequestForm'])->name('password.request');
@@ -110,6 +117,17 @@ Route::middleware(['auth', 'field.permissions'])->group(function () {
     Route::get('/api/bedOccupancy/datatable', [BedOccupancyController::class, 'getDataTable'])->name('bedOccupancy.datatable');
     Route::get('/newStudent', [NewStudentController::class, 'list'])->name('newStudent.list');
     Route::get('/api/newStudent/datatable', [NewStudentController::class, 'getDataTable'])->name('newStudent.datatable');
+
+    // Pearl Stay Routes (same as Home Stay above, but queries the separate 'pearlstay' DB connection)
+    Route::get('/pearlStay', [PearlStayController::class, 'pearlStay'])->name('pearlStay.pearlStay');
+    Route::get('/pearlPendingRent', [PearlPendingRentController::class, 'list'])->name('pearlPendingRent.list');
+    Route::get('/api/pearlPendingRent/datatable', [PearlPendingRentController::class, 'getDataTable'])->name('pearlPendingRent.datatable');
+    Route::get('/pearlStudentDetails', [PearlStudentDetailsController::class, 'list'])->name('pearlStudentDetails.list');
+    Route::get('/api/pearlStudentDetails/datatable', [PearlStudentDetailsController::class, 'getDataTable'])->name('pearlStudentDetails.datatable');
+    Route::get('/pearlBedOccupancy', [PearlBedOccupancyController::class, 'list'])->name('pearlBedOccupancy.list');
+    Route::get('/api/pearlBedOccupancy/datatable', [PearlBedOccupancyController::class, 'getDataTable'])->name('pearlBedOccupancy.datatable');
+    Route::get('/pearlNewStudent', [PearlNewStudentController::class, 'list'])->name('pearlNewStudent.list');
+    Route::get('/api/pearlNewStudent/datatable', [PearlNewStudentController::class, 'getDataTable'])->name('pearlNewStudent.datatable');
 
     // Item Stock Routes
     Route::get('/itemstock', [ItemStockController::class, 'list'])->name('itemstock.list');

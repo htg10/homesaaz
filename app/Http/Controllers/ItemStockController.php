@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Barryvdh\DomPDF\Facade\Pdf;
 use App\Models\UserFieldPermission;
+use App\Services\ItemImageStore;
 use App\Services\UserAccessService;
 
 class ItemStockController extends Controller
@@ -69,7 +70,7 @@ class ItemStockController extends Controller
         return array_values(array_filter($codes, fn ($c) => in_array(strtoupper(trim((string) $c)), $allowed, true)));
     }
 
-    
+
     public function list()
     {
         return view('itemstock.list', [
@@ -118,7 +119,7 @@ class ItemStockController extends Controller
                 LEFT JOIN ItemDet I ON H.ItemDetID = I.SysItemDetID
                 LEFT JOIN ItemStockUpdateDis U ON H.ItemCode = U.ItemCode
                 WHERE H.ItemCode = ?";
-                
+
                 $stock = DB::selectOne($sql, [$itemCode]);
 
                 if ($stock) {
@@ -198,42 +199,75 @@ class ItemStockController extends Controller
         }
     }
 
+    /** Base URL of the old image server. Items never re-uploaded here still live there. */
+    private const OLD_IMAGE_SERVER = 'http://web.homesaaz.in:85/';
+
     private function resolveImageUrl($stock)
     {
+        // Only a LOCAL file needs our own server in the loop at all (it has to read
+        // the file off this disk) — so this is the only case still routed through
+        // our proxy. Everything else below points the browser straight at the old
+        // image server (web.homesaaz.in:85) so the VIEWER'S OWN browser fetches it
+        // directly; our server (and its IIS permission/firewall quirks) never has to
+        // reach that file itself.
         $localImage = $this->findLocalImage($stock->ItemCode);
         if ($localImage) {
             return $localImage;
         }
 
-        if (!empty($stock->ItemImage)) {
-            return $stock->ItemImage;
-        }
-
-        if (!empty($stock->IImage)) {
-            return $stock->IImage;
+        // ItemDet.ItemImage / IImage are stored as bare filenames (e.g. "H2561.jpg").
+        $dbImage = $this->normalizeImageFilename($stock->ItemImage ?? null)
+            ?? $this->normalizeImageFilename($stock->IImage ?? null);
+        if ($dbImage) {
+            return self::OLD_IMAGE_SERVER . rawurlencode($dbImage);
         }
 
         $imageName = $this->getItemImageName($stock->ItemCode);
         if ($imageName) {
-            return route('stock.imageProxy', ['filename' => $imageName]);
+            return self::OLD_IMAGE_SERVER . rawurlencode($this->normalizeImageFilename($imageName) ?? $imageName);
+        }
+
+        // Last resort: ProcItemCodeDet doesn't have a row for every item, so when it
+        // returns nothing we still guess "<ItemCode>.jpg" — e.g. KA8760.jpg is
+        // reachable directly at http://web.homesaaz.in:85/KA8760.jpg.
+        $itemCode = trim((string) ($stock->ItemCode ?? ''));
+        if ($itemCode !== '') {
+            return self::OLD_IMAGE_SERVER . rawurlencode($itemCode . '.jpg');
         }
 
         return null;
     }
 
-    private function findLocalImage($itemCode)
+    /**
+     * Turns a raw DB value (a bare filename, or a full/partial URL some older row
+     * might hold) into just the filename imageProxy() expects, e.g.
+     * "http://old/site/H2561.JPG" or "H2561.jpg" -> "H2561.jpg". Returns null for
+     * an empty/missing value.
+     */
+    private function normalizeImageFilename($value): ?string
     {
-        $folder = public_path('items/' . $itemCode);
-        if (!is_dir($folder)) {
+        $value = trim((string) $value);
+        if ($value === '') {
             return null;
         }
 
-        $files = array_filter(glob($folder . '/*'), 'is_file');
-        if (empty($files)) {
+        $path = parse_url($value, PHP_URL_PATH) ?: $value;
+        $filename = basename(str_replace('\\', '/', $path));
+
+        return $filename !== '' ? $filename : null;
+    }
+
+    private function findLocalImage($itemCode)
+    {
+        // public/items/<ItemCode>.<ext> (old photos: public/items/<ItemCode>/<file>)
+        $path = ItemImageStore::find($itemCode);
+        if (!$path) {
             return null;
         }
-        $filename = basename(reset($files));
-        return route('stock.imageProxy', ['filename' => $filename]);
+        // Served directly from public/items (no PHP proxy); ?v=<mtime> busts the
+        // browser's image cache whenever the file is replaced.
+        return ItemImageStore::publicUrl($path)
+            ?? route('stock.imageProxy', ['filename' => basename($path)]) . '?v=' . filemtime($path);
     }
 
     private function getItemImageName($itemCode)
@@ -272,23 +306,17 @@ class ItemStockController extends Controller
                 return response()->json(['success' => false, 'message' => 'Image file required'], 400);
             }
 
-            $relativeFolder = 'items/' . $itemCode;
-            $absoluteFolder = public_path($relativeFolder);
-
-            if (!is_dir($absoluteFolder)) {
-                mkdir($absoluteFolder, 0755, true);
-            }
-            foreach (glob($absoluteFolder . '/*') as $existingFile) {
-                if (is_file($existingFile)) {
-                    unlink($existingFile);
-                }
+            if (!ItemImageStore::isSafeCode($itemCode)) {
+                return response()->json(['success' => false, 'message' => 'Invalid item code'], 422);
             }
 
-            $filename = $itemCode . '.' . $image->getClientOriginalExtension();
-            $image->move($absoluteFolder, $filename);
+            // Saved as public/items/<ItemCode>.<ext> (no per-item folder).
+            $filename = ItemImageStore::save($itemCode, $image);
 
-            $path = $relativeFolder . '/' . $filename;
-            $url = route('stock.imageProxy', ['filename' => $filename]);
+            $path = 'items/' . $filename;
+            // Direct file URL, no query: the page appends its own ?t=<now> cache-buster.
+            $url = ItemImageStore::publicUrl(ItemImageStore::find($itemCode), false)
+                ?? route('stock.imageProxy', ['filename' => $filename]);
 
             return response()->json([
                 'success' => true,
@@ -438,7 +466,7 @@ class ItemStockController extends Controller
                 LEFT JOIN ItemDet I ON H.ItemDetID = I.SysItemDetID
                 LEFT JOIN ItemStockUpdateDis U ON H.ItemCode = U.ItemCode
                 WHERE H.ItemCode = ?";
-                
+
                 $stock = DB::selectOne($sql, [$itemCode]);
 
                 if ($stock) {

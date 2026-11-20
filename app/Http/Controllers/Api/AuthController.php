@@ -4,11 +4,6 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Password;
-use Illuminate\Support\Str;
-use App\Models\User;
 use App\Services\OtpLoginService;
 
 class AuthController extends Controller
@@ -22,14 +17,9 @@ class AuthController extends Controller
         $request->validate(['phone' => 'required|string|max:20']);
 
         $phone = OtpLoginService::normalizePhone($request->input('phone'));
-        [$ok, $message, $debugOtp] = OtpLoginService::sendOtp($phone);
+        [$ok, $message] = OtpLoginService::sendOtp($phone);
 
-        $body = ['success' => $ok, 'message' => $message];
-        if ($ok && $debugOtp) {
-            $body['debug_otp'] = $debugOtp; // local testing only
-        }
-
-        return response()->json($body, $ok ? 200 : 422);
+        return response()->json(['success' => $ok, 'message' => $message], $ok ? 200 : 422);
     }
 
     /**
@@ -71,7 +61,7 @@ class AuthController extends Controller
     }
 
     /**
-     * API Logout - Revoke Token
+     * API Logout - Revoke current token
      */
     public function logout(Request $request)
     {
@@ -91,108 +81,30 @@ class AuthController extends Controller
     }
 
     /**
-     * Get Current User
+     * Get current user (password hidden)
      */
     public function me(Request $request)
     {
+        $user = $request->user();
+
         return response()->json([
             'success' => true,
-            'data' => $request->user()
+            'data'    => $user->makeHidden(['Pwd', 'password', 'remember_token']),
         ], 200);
     }
 
     /**
-     * Send Password Reset Link
+     * Clear the OTP login phone from session.
+     * Allows user to enter a different phone number during OTP flow.
+     * POST /auth/otp/clear
      */
-    public function sendResetLinkEmail(Request $request)
+    public function clearOtp(Request $request)
     {
-        $request->validate(['email' => 'required|email']);
-
-        $status = Password::sendResetLink(
-            $request->only('email')
-        );
-
-        if ($status == Password::RESET_LINK_SENT) {
-            return response()->json([
-                'success' => true,
-                'message' => 'Password reset link sent to email'
-            ], 200);
-        }
+        $request->session()->forget('login_phone');
 
         return response()->json([
-            'success' => false,
-            'message' => 'Unable to send password reset link'
-        ], 400);
-    }
-
-    /**
-     * Reset Password with Token
-     */
-    public function reset(Request $request)
-    {
-        $request->validate([
-            'token' => 'required|string',
-            'email' => 'required|email',
-            'password' => 'required|min:6|confirmed',
-        ]);
-
-        $status = Password::reset(
-            $request->only('email', 'password', 'password_confirmation', 'token'),
-            function ($user, $password) {
-                $user->forceFill([
-                    'password' => Hash::make($password),
-                    'remember_token' => Str::random(60),
-                ])->save();
-            }
-        );
-
-        if ($status == Password::PASSWORD_RESET) {
-            return response()->json([
-                'success' => true,
-                'message' => 'Password reset successfully'
-            ], 200);
-        }
-
-        return response()->json([
-            'success' => false,
-            'message' => 'Password reset failed'
-        ], 400);
-    }
-
-    /**
-     * Change Password (Authenticated)
-     */
-    public function changePassword(Request $request)
-    {
-        $user = $request->user();
-
-        $request->validate([
-            'current_password' => [
-                'required',
-                function ($attribute, $value, $fail) use ($user) {
-                    if (!Hash::check($value, $user->password ?? $user->Pwd)) {
-                        $fail('The current password is incorrect.');
-                    }
-                },
-            ],
-            'new_password' => ['required', 'string', 'min:8', 'max:12', 'confirmed'],
-            'new_password_confirmation' => 'required',
-        ]);
-
-        try {
-            $user->update([
-                'password' => Hash::make($request->new_password)
-            ]);
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Password changed successfully'
-            ], 200);
-        } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to change password: ' . $e->getMessage()
-            ], 500);
-        }
+            'success' => true,
+            'message' => 'Phone number cleared. Enter your mobile number again.'
+        ], 200);
     }
 }

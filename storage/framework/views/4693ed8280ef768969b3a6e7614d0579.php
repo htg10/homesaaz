@@ -28,11 +28,6 @@
         <?php if(session()->has('login_phone')): ?>
             
             <p class="hs-otp-note">OTP sent to ******<?php echo e(substr(session('login_phone'), -4)); ?></p>
-            <?php if(session('debug_otp')): ?>
-                <div style="background:#fff3cd;border:1px solid #ffe08a;padding:8px;border-radius:6px;margin-bottom:10px;font-size:13px;">
-                    <strong>TEST MODE (local only):</strong> OTP = <strong><?php echo e(session('debug_otp')); ?></strong>
-                </div>
-            <?php endif; ?>
             <form method="POST" action="<?php echo e(route('login.otp.verify')); ?>" autocomplete="off">
                 <?php echo csrf_field(); ?>
                 <div class="hs-field">
@@ -41,11 +36,16 @@
                            maxlength="<?php echo e(config('auth_otp.otp_length', 6)); ?>" autocomplete="one-time-code" required>
                 </div>
                 <div class="hs-row">
-                    <a href="<?php echo e(route('login')); ?>">Change number</a>
-                    <a href="<?php echo e(route('login')); ?>" onclick="event.preventDefault(); document.getElementById('hsResendForm').submit();">Resend OTP</a>
+                    <a href="#" onclick="event.preventDefault(); document.getElementById('hsClearPhoneForm').submit();">Change number</a>
+                    <a href="#" onclick="event.preventDefault(); document.getElementById('hsResendForm').submit();">Resend OTP</a>
                 </div>
                 <button type="submit" class="hs-submit">VERIFY &amp; LOGIN</button>
             </form>
+            
+            <form method="POST" action="<?php echo e(route('login.otp.clear')); ?>" id="hsClearPhoneForm" style="display:none">
+                <?php echo csrf_field(); ?>
+            </form>
+            
             <form method="POST" action="<?php echo e(route('login.otp.send')); ?>" id="hsResendForm" style="display:none">
                 <?php echo csrf_field(); ?>
                 <input type="hidden" name="phone" value="<?php echo e(session('login_phone')); ?>">

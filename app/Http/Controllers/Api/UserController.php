@@ -319,7 +319,7 @@ class UserController extends Controller
 
             $result = DB::transaction(function () use ($request, $isEdit, $userId) {
                 $data = [
-                    config('auth_otp.phone_column') => OtpLoginService::normalizePhone((string) $request->input('MobileNo')),
+                    'MobileNo' => OtpLoginService::normalizePhone((string) $request->input('MobileNo')),
                     'FirstName' => $request->input('FirstName'),
                     'LastName' => $request->input('LastName'),
                     'EmailID' => trim((string) $request->input('EmailID')),

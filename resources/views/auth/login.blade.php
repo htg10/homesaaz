@@ -28,13 +28,8 @@
         <div class="hs-form-title">Login</div>
         {{-- autocomplete off so the browser does NOT prefill saved email/password --}}
         @if(session()->has('login_phone'))
-            {{-- Step 2: enter the OTP that was sent --}}
+            {{-- Step 2: enter the OTP that was sent by SMS --}}
             <p class="hs-otp-note">OTP sent to ******{{ substr(session('login_phone'), -4) }}</p>
-            @if(session('debug_otp'))
-                <div style="background:#fff3cd;border:1px solid #ffe08a;padding:8px;border-radius:6px;margin-bottom:10px;font-size:13px;">
-                    <strong>TEST MODE (local only):</strong> OTP = <strong>{{ session('debug_otp') }}</strong>
-                </div>
-            @endif
             <form method="POST" action="{{ route('login.otp.verify') }}" autocomplete="off">
                 @csrf
                 <div class="hs-field">
@@ -43,11 +38,16 @@
                            maxlength="{{ config('auth_otp.otp_length', 6) }}" autocomplete="one-time-code" required>
                 </div>
                 <div class="hs-row">
-                    <a href="{{ route('login') }}">Change number</a>
-                    <a href="{{ route('login') }}" onclick="event.preventDefault(); document.getElementById('hsResendForm').submit();">Resend OTP</a>
+                    <a href="#" onclick="event.preventDefault(); document.getElementById('hsClearPhoneForm').submit();">Change number</a>
+                    <a href="#" onclick="event.preventDefault(); document.getElementById('hsResendForm').submit();">Resend OTP</a>
                 </div>
                 <button type="submit" class="hs-submit">VERIFY &amp; LOGIN</button>
             </form>
+            {{-- Clear phone session and go back to phone entry --}}
+            <form method="POST" action="{{ route('login.otp.clear') }}" id="hsClearPhoneForm" style="display:none">
+                @csrf
+            </form>
+            {{-- Resend OTP to same number --}}
             <form method="POST" action="{{ route('login.otp.send') }}" id="hsResendForm" style="display:none">
                 @csrf
                 <input type="hidden" name="phone" value="{{ session('login_phone') }}">

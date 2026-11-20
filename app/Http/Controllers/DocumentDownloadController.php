@@ -7,19 +7,6 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
-/**
- * Document Download v2.
- *
- * Does NOT use the DocumentPrint / DocType tables anymore. Every document
- * type (Invoice, Credit Card Invoice, Cash Memo, Quotation, Book Receipt,
- * Receipt, Debit Note, Credit Note, Performa) is read LIVE from its own
- * source table, on the SELECTED LOCATION's own database
- * (Location.DatabaseName) — same pattern as Floor Wise Sales.
- *
- * Flow: pick a Location -> pick a Document Type -> (date range + optional
- * search) -> list loads from that location's database -> click a row to
- * see the full header + line items.
- */
 class DocumentDownloadController extends Controller
 {
     public function list()
@@ -30,9 +17,6 @@ class DocumentDownloadController extends Controller
         return view('documentDownload.list', compact('locations', 'docTypes'));
     }
 
-    /**
-     * AJAX: ?locationID=8&docType=invoice&fromDate=2026-09-01&toDate=2026-09-30&search=...
-     */
     public function getListData(Request $request)
     {
         // Large date ranges (e.g. Book Receipt) can run longer than PHP's 30s default.
@@ -43,6 +27,7 @@ class DocumentDownloadController extends Controller
         $fromDate = trim((string) $request->input('fromDate', ''));
         $toDate = trim((string) $request->input('toDate', ''));
         $search = trim((string) $request->input('search', $request->input('search.value', '')));
+        $docNo = trim((string) $request->input('docNo', ''));
         $start = max((int) $request->input('start', 0), 0);
         $length = min(max((int) $request->input('length', 10), 1), 100);
 
@@ -60,7 +45,7 @@ class DocumentDownloadController extends Controller
 
         try {
             $service = new LiveDocumentPrintService();
-            $result = $service->list($docType, $locationID, $fromDate, $toDate, $search, $start, $length);
+            $result = $service->list($docType, $locationID, $fromDate, $toDate, $search, $docNo, $start, $length);
 
             return response()->json([
                 'success' => true,
@@ -92,12 +77,6 @@ class DocumentDownloadController extends Controller
         }
     }
 
-    /**
-     * AJAX: ?locationID=8&docType=invoice&key=CM00123
-     * `key` is whatever list() returned as DocKey for that row (CMNo for
-     * most types, CaMoID for Book Receipt, ChequeID for Debit Note, CrId
-     * for Credit Note).
-     */
     public function liveDetail(Request $request)
     {
         $locationID = (int) $request->input('locationID');
@@ -139,30 +118,8 @@ class DocumentDownloadController extends Controller
         }
     }
 
-    /**
-     * Download one document's data as a PDF.
-     *
-     * Shows EVERY column from detail() for EVERY row, in one table — no
-     * column is hidden or assumed to be "header-only", because several
-     * genuinely different line items can legitimately share the same
-     * ItemCode/Rate/HSN etc. (e.g. the same product sold in separate
-     * lots), and an earlier version wrongly collapsed those into a
-     * single header row and lost the per-line data. Document-level
-     * fields (CMNo, CMDate, party name, address, ...) just repeat down
-     * every row — that's normal for a flat detail query and far safer
-     * than guessing what's "the same for a reason" vs "same for this
-     * particular document".
-     *
-     * This works generically across all 9 doc types without a hand-built
-     * layout per type. It's a working, complete PDF — not a formatted
-     * GST invoice/credit-note design. Once the live data for each type
-     * is confirmed correct, a proper per-type print layout (header once
-     * at top, line items below) can replace this.
-     */
     public function downloadPdf(Request $request)
     {
-        // PDF generation (live SQL detail query + dompdf layout) can exceed
-        // PHP's default 30s limit on large invoices or slow locations.
         @set_time_limit(180);
         $startedAt = microtime(true);
 
@@ -196,34 +153,29 @@ class DocumentDownloadController extends Controller
         }
 
         $rowsArr = array_map(fn ($r) => (array) $r, $rows);
-        $safeKey = preg_replace('/[^A-Za-z0-9_-]+/', '_', $key) ?: 'document';
+        // $key is now the row's true primary key (CaMoID/RecID — see
+        // LiveDocumentPrintService class docblock), not the human-facing
+        // document number, so the download filename prefers the document's
+        // own CMNo/RecNo when the detail row has one.
+        $displayDocNo = $rowsArr[0]['CMNo'] ?? $rowsArr[0]['RecNo'] ?? $key;
+        $safeKey = preg_replace('/[^A-Za-z0-9_-]+/', '_', (string) $displayDocNo) ?: 'document';
         $fileName = $docTypes[$docType].'_'.$safeKey.'.pdf';
-
-        // Branded HomeSaaz letterhead layout for Invoice / Credit Card
-        // Invoice / Cash Memo — matches the pre-printed paper format.
-        // ⚠️ This letterhead (logo, branch list, category footer) is
-        // specific to the HomeSaaz brand — it will show on every
-        // location using this doc type, including non-HomeSaaz-branded
-        // locations like AVENUE37. If AVENUE37 (or others) use a
-        // different letterhead, tell me and I'll make this
-        // location-aware instead of a single fixed design.
-        // Full A4 letterhead of the location: Invoice, Quotation, Debit Note, Performa.
-        // Small landscape slip of the location: Cash Memo, Credit Card Invoice,
-        // Book Receipt, Receipt, Credit Note.
         $fullPageTypes = ['invoice', 'quotation', 'debitNote', 'performa'];
         $slipTypes = ['cashMemo', 'creditCardInvoice', 'bookReceipt', 'receipt', 'creditNote'];
 
         if (in_array($docType, $fullPageTypes, true) || in_array($docType, $slipTypes, true)) {
-            $isSlip = in_array($docType, $slipTypes, true);
+            $lh = config('invoice_letterheads');
+            // Some doc types print on the A4 sheet for some locations (config: full_page_map).
+            $cmFullKey = $lh['full_page_map'][$locationID][$docType] ?? null;
+            $isSlip = in_array($docType, $slipTypes, true) && $cmFullKey === null;
             $header = $rowsArr[0];
 
             // Pick the location's printed artwork (background + data positions).
-            $lh = config('invoice_letterheads');
             if ($isSlip) {
                 $tplKey = $lh['slip_map'][$locationID] ?? $lh['slip_default'];
                 $tpl = $lh['slip_templates'][$tplKey] ?? $lh['slip_templates'][$lh['slip_default']];
             } else {
-                $tplKey = $lh['location_map'][$locationID] ?? $lh['default'];
+                $tplKey = $cmFullKey ?? ($lh['location_map'][$locationID] ?? $lh['default']);
                 $tpl = $lh['templates'][$tplKey] ?? $lh['templates'][$lh['default']];
             }
 
@@ -257,9 +209,6 @@ class DocumentDownloadController extends Controller
         }
 
         $columns = array_keys($rowsArr[0]);
-
-        // CamelCase column name -> "Camel Case" label, same idea as the
-        // JS prettifier used in the list page.
         $prettify = function (string $key) {
             $label = preg_replace('/([a-z0-9])([A-Z])/', '$1 $2', $key);
             $label = preg_replace('/([A-Z]+)([A-Z][a-z])/', '$1 $2', $label);

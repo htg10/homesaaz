@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use App\Models\UserFieldPermission;
+use App\Services\ItemImageStore;
 use App\Services\UserAccessService;
 
 class ItemStockController extends Controller
@@ -260,28 +261,51 @@ class ItemStockController extends Controller
         }
     }
 
+    /** Base URL of the old image server. Items never re-uploaded here still live there. */
+    private const OLD_IMAGE_SERVER = 'http://web.homesaaz.in:85/';
+
+    private function normalizeImageFilename($value): ?string
+    {
+        $value = trim((string) $value);
+
+        return $value === '' ? null : $value;
+    }
+
     private function resolveImageUrl($stock)
     {
         if (empty($stock->ItemCode)) {
             return null;
         }
 
+        // Only a LOCAL file needs our own server in the loop at all (it has to read
+        // the file off this disk) — so this is the only case still routed through
+        // our proxy. Everything else below points the browser straight at the old
+        // image server (web.homesaaz.in:85) so the VIEWER'S OWN browser fetches it
+        // directly; our server (and its IIS permission/firewall quirks) never has to
+        // reach that file itself.
         $localImage = $this->findLocalImage($stock->ItemCode);
         if ($localImage) {
             return $localImage;
         }
 
-        if (!empty($stock->ItemImage)) {
-            return $stock->ItemImage;
-        }
-
-        if (!empty($stock->IImage)) {
-            return $stock->IImage;
+        // ItemDet.ItemImage / IImage are stored as bare filenames (e.g. "H2561.jpg").
+        $dbImage = $this->normalizeImageFilename($stock->ItemImage ?? null)
+            ?? $this->normalizeImageFilename($stock->IImage ?? null);
+        if ($dbImage) {
+            return self::OLD_IMAGE_SERVER . rawurlencode($dbImage);
         }
 
         $imageName = $this->getItemImageName($stock->ItemCode);
         if ($imageName) {
-            return route('stock.imageProxy', ['filename' => $imageName]);
+            return self::OLD_IMAGE_SERVER . rawurlencode($this->normalizeImageFilename($imageName) ?? $imageName);
+        }
+
+        // Last resort: ProcItemCodeDet doesn't have a row for every item, so when it
+        // returns nothing we still guess "<ItemCode>.jpg" — e.g. KA8760.jpg is
+        // reachable directly at http://web.homesaaz.in:85/KA8760.jpg.
+        $itemCode = trim((string) ($stock->ItemCode ?? ''));
+        if ($itemCode !== '') {
+            return self::OLD_IMAGE_SERVER . rawurlencode($itemCode . '.jpg');
         }
 
         return null;
@@ -289,21 +313,16 @@ class ItemStockController extends Controller
 
     private function findLocalImage($itemCode)
     {
-        $folder = public_path('items/' . $itemCode);
+        // public/items/<ItemCode>.<ext> (old photos: public/items/<ItemCode>/<file>)
+        $path = ItemImageStore::find($itemCode);
 
-        if (!is_dir($folder)) {
+        if (!$path) {
             return null;
         }
 
-        $files = array_filter(glob($folder . '/*'), 'is_file');
-
-        if (empty($files)) {
-            return null;
-        }
-
-        $filename = basename(reset($files));
-
-        return route('stock.imageProxy', ['filename' => $filename]);
+        // ?v=<mtime> busts the browser's 24h image cache whenever the file is replaced.
+        return ItemImageStore::publicUrl($path)
+            ?? route('stock.imageProxy', ['filename' => basename($path)]) . '?v=' . filemtime($path);
     }
 
     private function getItemImageName($itemCode)
@@ -385,25 +404,20 @@ class ItemStockController extends Controller
             $itemCode = $request->input('itemCode');
             $image = $request->file('image');
 
-            $folder = public_path('items/'.$itemCode);
-            if (! is_dir($folder)) {
-                mkdir($folder, 0755, true);
+            if (! ItemImageStore::isSafeCode($itemCode)) {
+                return response()->json(['success' => false, 'message' => 'Invalid item code'], 422);
             }
 
-            foreach (glob($folder.'/*') as $file) {
-                if (is_file($file)) {
-                    unlink($file);
-                }
-            }
-
-            $filename = $itemCode.'.'.$image->getClientOriginalExtension();
-            $image->move($folder, $filename);
+            // Saved as public/items/<ItemCode>.<ext> (no per-item folder).
+            $filename = ItemImageStore::save($itemCode, $image);
 
             return response()->json([
                 'success' => true,
                 'message' => 'Image uploaded',
                 'filename' => $filename,
-                'url' => route('stock.imageProxy', ['filename' => $filename]),
+                // Direct file URL (public/items/<file>); ?v=<mtime> busts the image cache.
+                'url' => ItemImageStore::publicUrl(ItemImageStore::find($itemCode))
+                    ?? route('stock.imageProxy', ['filename' => $filename]) . '?v=' . time(),
             ]);
         } catch (\Exception $e) {
             return response()->json(['success' => false, 'message' => 'Error uploading image'], 500);

@@ -50,7 +50,7 @@ return [
             'paths' => ['uploadgateentrybill', 'api/uploadgateentrybill'],
         ],
         'home-stay' => [
-            'label' => 'HOME STAY',
+            'label' => 'ALFOHOMES',
             'image' => 'HOMESTAY.jpg',
             'icon' => 'bi-house-heart',
             'route' => 'homeStay.homeStay',
@@ -98,8 +98,12 @@ return [
             'label' => 'PEARL STAY',
             'image' => 'PEARL STAY.jpg',
             'icon' => 'bi-house-door',
-            'route' => null,
-            'paths' => [],
+            'route' => 'pearlStay.pearlStay',
+            'paths' => [
+                'pearlstay', 'pearlpendingrent', 'pearlstudentdetails', 'pearlbedoccupancy', 'pearlnewstudent',
+                'api/pearlpendingrent', 'api/pearlstudentdetails', 'api/pearlbedoccupancy', 'api/pearlnewstudent',
+                'api/pearlstay',
+            ],
         ],
         'floor-wise-sales' => [
             'label' => 'FLOOR WISE SALES',
@@ -114,5 +118,6 @@ return [
     // (e.g. item images are served through the stock image proxy).
     'shared_paths' => [
         'stock/image-proxy',
+        'api/stock/image-proxy',
     ],
 ];

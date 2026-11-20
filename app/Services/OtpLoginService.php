@@ -18,11 +18,6 @@ use Illuminate\Support\Facades\RateLimiter;
  */
 class OtpLoginService
 {
-    /** Show OTP on screen only in local development with the flag on. */
-    public static function debugOtpAllowed(): bool
-    {
-        return app()->environment('local') && (bool) config('auth_otp.debug_show_otp');
-    }
 
     /** Normalise to the last 10 digits ("+91 98765-43210" -> "9876543210"). */
     public static function normalizePhone(?string $phone): string
@@ -88,7 +83,7 @@ class OtpLoginService
         RateLimiter::hit($rateKey, config('auth_otp.send_window_min') * 60);
 
         if (!$user) {
-            return [true, 'If this number is registered, an OTP has been sent.', null];
+            return [true, 'If this number is registered, an OTP has been sent.'];
         }
 
         $length = (int) config('auth_otp.otp_length', 6);
@@ -101,16 +96,14 @@ class OtpLoginService
         ], now()->addMinutes((int) config('auth_otp.otp_ttl_minutes', 5)));
 
         try {
-            SmsSender::send($phone, $otp);
+            SmsSender::send($phone, $otp, (string) $user->FirstName);
         } catch (\Throwable $e) {
             Cache::forget('otp-login:' . $phone);
             Log::error('OTP SMS failed', ['phone' => substr($phone, -4), 'error' => $e->getMessage()]);
             return [false, 'Could not send OTP right now. Please try again.'];
         }
 
-        $debugOtp = self::debugOtpAllowed() ? $otp : null;
-
-        return [true, 'OTP sent to your mobile number.', $debugOtp];
+        return [true, 'OTP sent to your mobile number.'];
     }
 
     /**

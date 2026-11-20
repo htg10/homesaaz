@@ -401,12 +401,8 @@ class StockController extends Controller
 
     private function findLocalItemImagePath($itemCode)
     {
-        $folder = public_path('items/' . $itemCode);
-        if (!is_dir($folder)) {
-            return null;
-        }
-        $files = array_filter(glob($folder . '/*'), 'is_file');
-        return $files ? reset($files) : null;
+        // public/items/<ItemCode>.<ext> (old photos: public/items/<ItemCode>/<file>)
+        return \App\Services\ItemImageStore::find($itemCode);
     }
 
     private function normalizeImageFilename($value): ?string
@@ -432,6 +428,18 @@ class StockController extends Controller
         return url('/stock/image-proxy/' . rawurlencode($filename));
     }
 
+    /** Base URL of the old image server. Items never re-uploaded here still live there. */
+    private const OLD_IMAGE_SERVER = 'http://web.homesaaz.in:85/';
+
+    private function oldImageServerUrl(?string $filename): ?string
+    {
+        if (!$filename) {
+            return null;
+        }
+
+        return self::OLD_IMAGE_SERVER . rawurlencode($filename);
+    }
+
     private function getItemImageName($itemCode)
     {
         return Cache::remember('stock.image-name.' . md5((string) $itemCode), 3600, function () use ($itemCode) {
@@ -443,6 +451,51 @@ class StockController extends Controller
                 return null;
             }
         });
+    }
+
+    /**
+     * Resolves an item's image name + URL with the locally uploaded photo
+     * (public/items/<ItemCode>.<ext>) taking priority over everything else — that is what
+     * Item Stock's "Choose from Gallery" / "Take Photo" actually writes. Before this, the
+     * listing endpoints below (getDataTable/show/suggest) asked ProcItemCodeDet first and
+     * never looked at the local upload at all, so a freshly uploaded photo never appeared on
+     * this page even though it was saved correctly (verified live on KA8760). ?v=<mtime> also
+     * busts the browser's 24h image cache (imageProxy() sets Cache-Control: public, max-age=86400)
+     * so a re-uploaded photo shows immediately instead of the stale cached one.
+     *
+     * @return array{0: ?string, 1: ?string} [imageName, imageUrl]
+     */
+    private function resolveStockImage(string $itemCode, $fallbackPrimary = null, $fallbackSecondary = null): array
+    {
+        // Only a LOCAL file needs our own server in the loop at all (it has to read
+        // the file off this disk) — so this is the only case still routed through
+        // our proxy. Everything else below points the browser straight at the old
+        // image server (web.homesaaz.in:85) so the VIEWER'S OWN browser fetches it
+        // directly; our server (and its IIS permission/firewall quirks) never has to
+        // reach that file itself.
+        $localPath = \App\Services\ItemImageStore::find($itemCode);
+        if ($localPath) {
+            $filename = basename($localPath);
+            // Direct file URL (public/items/<file>), no PHP proxy; ?v=<mtime> busts the cache.
+            $url = \App\Services\ItemImageStore::publicUrl($localPath)
+                ?? $this->stockImageProxyUrl($filename) . '?v=' . filemtime($localPath);
+
+            return [$filename, $url];
+        }
+
+        $imageName = $this->normalizeImageFilename($this->getItemImageName($itemCode));
+        if (!$imageName) {
+            $imageName = $this->normalizeImageFilename($fallbackPrimary ?? $fallbackSecondary);
+        }
+
+        if (!$imageName && $itemCode !== '') {
+            // Last resort: ProcItemCodeDet doesn't have a row for every item, so when
+            // it returns nothing we still guess "<ItemCode>.jpg" — e.g. KA8760.jpg is
+            // reachable directly at http://web.homesaaz.in:85/KA8760.jpg.
+            $imageName = $itemCode . '.jpg';
+        }
+
+        return [$imageName, $this->oldImageServerUrl($imageName)];
     }
 
     public function getDataTable(Request $request)
@@ -611,32 +664,24 @@ class StockController extends Controller
                 return $stock;
             });
 
-            // ItemDet already carries image fields for many rows. Avoid a stored
-            // procedure call per row unless both image fields are genuinely empty.
+            // Local upload (public/items/<ItemCode>.<ext>) first, then ProcItemCodeDet
+            // ImageName, then ItemImage/IImage fallback — see resolveStockImage().
             $imageNameCache = [];
             $stocks->transform(function ($stock) use (&$imageNameCache) {
                 $itemCode = trim((string) ($stock->ItemCode ?? ''));
 
-                // IMPORTANT:
-                // ItemStock page already works using ProcItemCodeDet ImageName.
-                // Use that SAME source first so Stock list gets H2561.png etc.
                 if ($itemCode !== '' && !array_key_exists($itemCode, $imageNameCache)) {
-                    $imageNameCache[$itemCode] = $this->getItemImageName($itemCode);
-                }
-
-                $imageName = $this->normalizeImageFilename(
-                    $imageNameCache[$itemCode] ?? null
-                );
-
-                // Fallback only if stored procedure did not return an image.
-                if (!$imageName) {
-                    $imageName = $this->normalizeImageFilename(
-                        $stock->ItemImage ?? $stock->IImage ?? null
+                    $imageNameCache[$itemCode] = $this->resolveStockImage(
+                        $itemCode,
+                        $stock->ItemImage ?? null,
+                        $stock->IImage ?? null
                     );
                 }
 
+                [$imageName, $imageUrl] = $imageNameCache[$itemCode] ?? [null, null];
+
                 $stock->ImageName = $imageName;
-                $stock->ImageUrl = $this->stockImageProxyUrl($imageName);
+                $stock->ImageUrl = $imageUrl;
 
                 return $stock;
             });
@@ -785,18 +830,14 @@ class StockController extends Controller
                 return response()->json(['success' => false, 'message' => 'Stock not found', 'id' => $id], 404);
             }
             
-            $imageName = $this->normalizeImageFilename(
-                $this->getItemImageName($stock->ItemCode)
+            [$imageName, $imageUrl] = $this->resolveStockImage(
+                (string) $stock->ItemCode,
+                $stock->ItemImage ?? null,
+                $stock->IImage ?? null
             );
 
-            if (!$imageName) {
-                $imageName = $this->normalizeImageFilename(
-                    $stock->ItemImage ?? $stock->IImage ?? null
-                );
-            }
-
             $stock->ImageName = $imageName;
-            $stock->ImageUrl = $this->stockImageProxyUrl($imageName);
+            $stock->ImageUrl = $imageUrl;
             
             // Active location codes find करो
             $activeLocationCodes = [];
@@ -859,17 +900,21 @@ class StockController extends Controller
 
             $imageNameCache = [];
             $results->transform(function ($stock) use (&$imageNameCache) {
-                $existingImage = trim((string) ($stock->ItemImage ?? $stock->IImage ?? ''));
-                if ($existingImage !== '') {
-                    $stock->ImageName = $existingImage;
-                    return $stock;
+                $itemCode = trim((string) ($stock->ItemCode ?? ''));
+
+                if ($itemCode !== '' && !array_key_exists($itemCode, $imageNameCache)) {
+                    $imageNameCache[$itemCode] = $this->resolveStockImage(
+                        $itemCode,
+                        $stock->ItemImage ?? null,
+                        $stock->IImage ?? null
+                    );
                 }
 
-                $itemCode = $stock->ItemCode;
-                if (!array_key_exists($itemCode, $imageNameCache)) {
-                    $imageNameCache[$itemCode] = $this->getItemImageName($itemCode);
-                }
-                $stock->ImageName = $imageNameCache[$itemCode];
+                [$imageName, $imageUrl] = $imageNameCache[$itemCode] ?? [null, null];
+
+                $stock->ImageName = $imageName;
+                $stock->ImageUrl = $imageUrl;
+
                 return $stock;
             });
 

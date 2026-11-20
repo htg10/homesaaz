@@ -23,8 +23,13 @@ return [
     'location_map' => [
         8  => 'ljp',   // HOME SAAZ LJP
         10 => 'rjc',   // RAJCO HANDLOOM HOUSE
+        11 => 'fbd',   // HOME SAAZ ( FBD ) — shared NCR letterhead (GSTIN 09ACHFM3646B1ZB)
+        14 => 'hse',   // HOMESAAZ (KRN) — Kirti Nagar, shared HomeSaaz Enterprises letterhead
         17 => 'ls',    // LIVE n STYLE
         26 => 'hsd',   // HOMESAAZ DECORATORS
+        27 => 'noida', // HOMESAAZ NOIDA — was wrongly sharing the 'fbd' key (that artwork is
+                        // actually Noida's, GSTIN 09ACHFM3646B1ZB); moved to its own key below.
+        28 => 'hse',   // HOMESAAZ MG — Mansarovar Garden, shared HomeSaaz Enterprises letterhead
         29 => 'av',    // 37 AVENUE
     ],
     'default' => 'ljp',
@@ -32,16 +37,47 @@ return [
     'slip_map' => [
         8  => 'ljp',
         10 => 'rjc',
+        11 => 'fbd',
         17 => 'ls',
         26 => 'hsd',
+        27 => 'noida',
         29 => 'av',
     ],
     'slip_default' => 'ljp',
+
+    // Doc types printed on the A4 sheet instead of the slip.
+    // LocationID => [docType => key in 'templates'].
+    'full_page_map' => [
+        26 => [                       // HOMESAAZ DECORATORS
+            'cashMemo'    => 'hsd',   // same A4 layout as the Retail Invoice (Item Code + HSN + Description columns)
+            'bookReceipt' => 'hsd',   // format not in sample PDF: invoice layout used until sample is shared
+            'receipt'     => 'hsd',   // format not in sample PDF: invoice layout used until sample is shared
+        ],
+        // KRN + MG: only one artwork (A4 portrait) was supplied, no landscape slip sample —
+        // every slip-type doc type is routed onto the same full-page 'hse' template until a
+        // slip artwork is shared. Remove these two blocks (and add to slip_map instead) once one is.
+        14 => [
+            'cashMemo'          => 'hse',
+            'creditCardInvoice' => 'hse',
+            'bookReceipt'       => 'hse',
+            'receipt'           => 'hse',
+            'creditNote'        => 'hse',
+        ],
+        28 => [
+            'cashMemo'          => 'hse',
+            'creditCardInvoice' => 'hse',
+            'bookReceipt'       => 'hse',
+            'receipt'           => 'hse',
+            'creditNote'        => 'hse',
+        ],
+    ],
 
     'templates' => [
 
         'ljp' => [
             'name' => 'HomeSaaz (Lajpat Nagar)',
+            'state' => 'DELHI',
+            'doc_initial' => 'LJP',
             'background' => 'images/letterheads/ljp_full.jpg',
             'page' => [210, 297],
             'items' => [
@@ -60,12 +96,18 @@ return [
             ],
             'party' => [7.6, 44.0, 94, 36],
             'invoice' => [119.4, 44.0, 86, 36],
-            'totals' => [122, 189.0, 74],
-            'gst_box' => [7.6, 200.0],
+            'invoice_pkt_sales' => true,
+            // Moved up 28mm total from the original 189.0 (10mm, then 6mm, then 12mm more on
+            // request): the Net Payable row was still landing on the pre-printed divider line
+            // above "E. & O.E." / "Customer's Signature", so the block needed to clear well above it.
+            'totals' => [122, 161.0, 74],
+            'gst_box' => [7.6, 172.0],
         ],
 
         'rjc' => [
             'name' => 'Rajco Handloom House',
+            'state' => 'DELHI',
+            'doc_initial' => 'RJC',
             'background' => 'images/letterheads/rjc_full.jpg',
             'page' => [210, 297],
             'items' => [
@@ -79,16 +121,34 @@ return [
                     ['qty', 'Quantity', 116.6, 136.9, 'center'],
                     ['unit', 'Unit', 136.9, 155.7, 'center'],
                     ['rate', 'Rate', 155.7, 178.3, 'right'],
-                    ['amount', 'Amount', 178.3, 203.9, 'right'],
+                    // Right edge kept inside the printed table border (about 194mm), so amounts do not spill out.
+                    ['amount', 'Amount', 178.3, 193.4, 'right'],
                 ],
             ],
             'party' => [10.2, 44.5, 96, 33],
             'invoice' => [121.9, 44.5, 81, 33],
+            'invoice_pkt_sales' => true,
             'totals' => [136, 222, 68],
+            // This full-page (A4) template was missing 'gst_box', so the GST DETAILS box fell
+            // back to invoice-letterhead.blade.php's `$tpl['totals'][0] - 56` formula:
+            // 136 - 56 = 80 for X, and the totals table's own Y (222) for Y. That put the GST
+            // box's top-left corner at (80, 222) — same Y as "Gross Amount" and, since the box
+            // can be up to 82mm wide (CGST/SGST layout), it reached X 80-162, well past the
+            // totals table's own left edge at X=136 — so "GST DETAILS" / rate rows visually sat
+            // on top of "Gross Amount" / "Round Off" / "Net Payable" (seen live on Invoice
+            // No. 65575, NARESH INTER NATIONAL). Fixed by giving it its own position, same Y as
+            // totals (like 'hsd'/'hsd_cm' below) but far enough left that it never reaches the
+            // totals table's left edge at X=136. Moved from X=8 to X=4, then to X=2 on request,
+            // to sit as close to the page's left margin as the other boxes on this page (party
+            // block starts at X=10.2) allow; box now ends at X<=84, still a 50mm+ clearance
+            // before totals.
+            'gst_box' => [2.0, 222.0],
         ],
 
         'ls' => [
             'name' => 'Live n Style',
+            'state' => 'DELHI',
+            'doc_initial' => 'LS',
             'background' => 'images/letterheads/ls_full.jpg',
             'page' => [210, 297],
             'items' => [
@@ -115,38 +175,172 @@ return [
             'gst_box' => [6.3, 226.0],
         ],
 
+        // HOMESAAZ DECORATORS invoice, A4 (artwork: hsd_inv_full.jpg, from the Retail Invoice PDF page 2)
         'hsd' => [
             'name' => 'HomeSaaz Decorators',
-            'background' => 'images/letterheads/hsd_full.jpg',
+            'doc_initial' => 'HSD',
+            'background' => 'images/letterheads/hsd_inv_full.jpg',
             'page' => [210, 297],
             'items' => [
-                'top' => 77.0, 'bottom' => 246.5, 'row_h' => 6.0,
+                'top' => 69.0, 'bottom' => 230.0, 'row_h' => 6.0,
                 'columns' => [
-                    ['sno', 'S.No', 6.3, 16.8, 'center'],
-                    ['item_code', 'Item Code', 16.8, 35.6, 'left'],
-                    ['hsn', 'HSN Code', 35.6, 60.9, 'center'],
-                    ['desc', 'Description', 60.9, 103.0, 'left'],
-                    ['gst', 'GST%', 103.0, 116.5, 'center'],
-                    ['qty', 'Quantity', 116.5, 136.4, 'center'],
-                    ['unit', 'Unit', 136.4, 156.7, 'center'],
-                    ['rate', 'Rate', 156.7, 179.3, 'right'],
-                    ['amount', 'Amount', 179.3, 201.5, 'right'],
+                    ['sno', 'S.No', 1.5, 17.5, 'center'],
+                    ['item_code', 'Item Code', 17.5, 39.3, 'left'],
+                    ['hsn', 'HSN Code', 39.3, 67.3, 'center'],
+                    ['desc', 'Description', 67.3, 98.4, 'left'],
+                    ['gst', 'GST%', 98.4, 122.7, 'center'],
+                    ['qty', 'Quantity', 122.7, 141.2, 'center'],
+                    ['unit', 'Unit', 141.2, 159.8, 'center'],
+                    ['rate', 'Rate', 159.8, 181.7, 'right'],
+                    ['amount', 'Amount', 181.7, 202.0, 'right'],
+                ],
+            ],
+            // Party block is tight: 16mm space above the items header band (~57mm), so use the smaller line spacing.
+            'party_compact' => true,
+            // No "To" label here: frees one line so name + 2 address lines + city + phone fit above the table header.
+            'party_no_label' => true,
+            // Sales man under No./Date on invoice, quotation, performa (PKT No. shows "-" where the document has no book slip).
+            'invoice_pkt_sales' => true,
+            'party' => [6.0, 40.0, 128.0, 16.0],
+            'invoice' => [135.0, 41.0, 60.0, 14.0],
+            'totals' => [128.0, 206.0, 74],
+            'gst_box' => [8.0, 206.0],
+        ],
+
+        // HOMESAAZ DECORATORS cash memo / retail invoice, A4 (artwork: hsd_cm_full.jpg, PDF page 1)
+        'hsd_cm' => [
+            'name' => 'HomeSaaz Decorators cash memo (A4)',
+            'doc_initial' => 'HSD',
+            'background' => 'images/letterheads/hsd_cm_full.jpg',
+            'page' => [210, 297],
+            'items' => [
+                'top' => 110.0, 'bottom' => 200.0, 'row_h' => 6.0,
+                'columns' => [
+                    ['sno', 'S.No', 2.5, 17.5, 'center'],
+                    ['hsn', 'HSN Code', 17.5, 47.7, 'center'],
+                    ['desc', 'Description', 47.7, 87.8, 'left'],
+                    ['gst', 'GST%', 87.8, 114.6, 'center'],
+                    ['qty', 'Quantity', 114.6, 131.8, 'center'],
+                    ['unit', 'Unit', 131.8, 152.5, 'center'],
+                    ['rate', 'Rate', 152.5, 179.3, 'right'],
+                    ['amount', 'Amount', 179.3, 202.0, 'right'],
                 ],
             ],
             'compact' => true,
-            'party' => [6.3, 40.5, 100, 25],
-            'invoice' => [119.4, 40.5, 86, 25],
-            'totals' => [123, 212, 74],
-            'gst_box' => [6.3, 212.0],
+            'party' => [6.0, 96.0, 120.0, 12.0],
+            'invoice' => [140.0, 96.0, 60.0, 12.0],
+            // Shows "PKT No." (book slip) and "Sales" (salesman) under No./Date.
+            'invoice_pkt_sales' => true,
+            'totals' => [128.0, 176.0, 72],
+            'gst_box' => [8.0, 176.0],
+        ],
+
+        // HOME SAAZ ( FBD ) — real Faridabad artwork (Crown Interiorz Mall, Sector 35,
+        // GSTIN 06AAPFH7252J1ZZ). Replaces the old 'fbd' artwork, which was actually the
+        // Noida letterhead (see 'noida' key below) mistakenly used here. Positions measured
+        // by pixel-detecting the olive items-header band and footer "Terms & Conditions" line
+        // on the real supplied artwork, then verified by rendering real dompdf output over it.
+        'fbd' => [
+            'name' => 'Home Saaz NCR (Faridabad)',
+            'state' => 'HARYANA',
+            'doc_initial' => 'FBD',
+            'background' => 'images/letterheads/fbd_full.jpg',
+            'page' => [210, 297],
+            'items' => [
+                'top' => 82.0, 'bottom' => 234.0, 'row_h' => 6.0,
+                'columns' => [
+                    ['sno', 'S.No', 1.0, 10.0, 'center'],
+                    ['item_code', 'Item Code', 10.0, 31.6, 'left'],
+                    ['hsn', 'HSN Code', 31.6, 58.4, 'center'],
+                    ['desc', 'Description', 58.4, 92.0, 'left'],
+                    ['gst', 'GST%', 92.0, 110.5, 'center'],
+                    ['qty', 'Quantity', 110.5, 132.9, 'center'],
+                    ['unit', 'Unit', 132.9, 152.7, 'center'],
+                    ['rate', 'Rate', 152.7, 176.2, 'right'],
+                    ['amount', 'Amount', 176.2, 202.0, 'right'],
+                ],
+            ],
+            'party' => [8.0, 45.0, 112.0, 27.0],
+            'invoice' => [128.0, 45.0, 71.0, 27.0],
+            'invoice_pkt_sales' => true,
+            'totals' => [128.0, 210.0, 71],
+            'gst_box' => [8.0, 210.0],
+        ],
+
+        // HOMESAAZ NOIDA (GIP Mall, Sector 38A, GSTIN 09ACHFM3646B1ZB). This is the artwork
+        // that used to live under the 'fbd' key by mistake — unchanged here, just renamed and
+        // mapped to Noida's own LocationID (27) instead of Faridabad's (11).
+        'noida' => [
+            'name' => 'Home Saaz NOIDA',
+            'state' => 'UTTAR PRADESH',
+            'doc_initial' => 'NOIDA',
+            'background' => 'images/letterheads/noida_full.jpg',
+            'page' => [210, 297],
+            'items' => [
+                'top' => 90.0, 'bottom' => 235.0, 'row_h' => 6.0,
+                'columns' => [
+                    ['sno', 'S.No', 1.5, 17.5, 'center'],
+                    ['item_code', 'Item Code', 17.5, 39.3, 'left'],
+                    ['hsn', 'HSN Code', 39.3, 67.3, 'center'],
+                    ['desc', 'Description', 67.3, 98.4, 'left'],
+                    ['gst', 'GST%', 98.4, 122.7, 'center'],
+                    ['qty', 'Quantity', 122.7, 141.2, 'center'],
+                    ['unit', 'Unit', 141.2, 159.8, 'center'],
+                    ['rate', 'Rate', 159.8, 181.7, 'right'],
+                    ['amount', 'Amount', 181.7, 202.0, 'right'],
+                ],
+            ],
+            'party' => [8.0, 44.0, 115.0, 34.0],
+            'invoice' => [130.0, 44.0, 70.0, 34.0],
+            'invoice_pkt_sales' => true,
+            'totals' => [132.0, 213.0, 70],
+            'gst_box' => [8.0, 213.0],
+        ],
+
+        // HomeSaaz Enterprises (shared letterhead for Kirti Nagar + Mansarovar Garden).
+        // Background: footer branch strip (Lajpat Nagar/Faridabad/Rajouri Garden/Gurgaon)
+        // edited to show Kirti Nagar / Mansarovar Garden once addresses are supplied.
+        // Positions measured by pixel-detecting the red header/footer bands on the real
+        // scanned artwork at 300dpi, then verified by rendering real dompdf output over it.
+        'hse' => [
+            'name' => 'HomeSaaz Enterprises (Kirti Nagar / Mansarovar Garden)',
+            'state' => 'DELHI',
+            // HOMESAAZ.dbo.CompanyRule: companyID=14, CompanyName='HOME SAAZ RAJOURI GARDEN',
+            // GST='07AAPFH8184H1ZT' (same GSTIN as this template's artwork) -> DocInitial='HS-RGN'.
+            'doc_initial' => 'HS-RGN',
+            'background' => 'images/letterheads/hse_full.jpg',
+            'page' => [210, 297],
+            'items' => [
+                'top' => 86.0, 'bottom' => 225.0, 'row_h' => 6.0,
+                'columns' => [
+                    ['sno', 'S.No', 2.0, 10.0, 'center'],
+                    ['item_code', 'Item Code', 10.0, 32.0, 'left'],
+                    ['hsn', 'HSN Code', 32.0, 58.0, 'center'],
+                    ['desc', 'Description', 58.0, 100.0, 'left'],
+                    ['gst', 'GST%', 100.0, 113.0, 'center'],
+                    ['qty', 'Quantity', 113.0, 134.0, 'center'],
+                    ['unit', 'Unit', 134.0, 154.0, 'center'],
+                    ['rate', 'Rate', 154.0, 180.0, 'right'],
+                    ['amount', 'Amount', 180.0, 199.0, 'right'],
+                ],
+            ],
+            'party' => [8.0, 40.0, 112.0, 34.0],
+            'invoice' => [128.0, 40.0, 71.0, 34.0],
+            'invoice_pkt_sales' => true,
+            'totals' => [128.0, 218.0, 71],
+            'gst_box' => [8.0, 218.0],
         ],
 
         // 37 Avenue: landscape sheet (A5) carries the table
         'av' => [
             'name' => '37 Avenue',
+            'doc_initial' => 'AV',
             'background' => 'images/letterheads/av_full.jpg',
             'page' => [297, 198],
             'items' => [
-                'top' => 64.0, 'bottom' => 160.0, 'row_h' => 5.8,
+                // Moved from 64.0 to 70.0: a long real customer address (3-line party block
+                // reaching ~64mm with zero margin) was landing its last line on top of item row 1.
+                'top' => 70.0, 'bottom' => 160.0, 'row_h' => 5.8,
                 'columns' => [
                     ['sno', 'S.No', 8.0, 20.0, 'center'],
                     ['hsn', 'HSN Code', 20.0, 50.0, 'center'],
@@ -159,9 +353,19 @@ return [
                 ],
             ],
             'compact' => true,
-            'party_fields' => [],
+            // Was [] (customer name/address never printed at all) — party box has plenty of
+            // clear space (x 8-118, y 56-78), so show it. Note: a long real Address (e.g.
+            // "AKSHAY KAPOOR G-71, SECTOR 6, NOIDA, GAUTAMBUDDHA NAGAR, UTTAR PRADESH,")
+            // landed the City line right on top of item row 1 when items.top was still 64 —
+            // 3 lines (name+address+city) at ~2.68mm/line from y=56 reach ~64mm with zero
+            // margin. items.top moved to 70 below to give real clearance.
+            'party_fields' => ['name', 'address', 'city'],
             'party' => [8.0, 56.0, 110, 22],
-            // No./Date box removed for this sheet
+            // No./Date/PKT/Sales box, added on request (previously removed for this sheet).
+            // Placed top-right, well clear of the party box (x 8-118, y 56-78) and above the
+            // item table (top=64) — nudge x/y if it prints over the artwork's own logo.
+            'invoice' => [180.0, 10.0, 70, 25],
+            'invoice_pkt_sales' => true,
             'totals' => [170, 150.0, 68],
             'gst_box' => [8.0, 150.0],
         ],
@@ -171,6 +375,8 @@ return [
 
         'ljp' => [
             'name' => 'HomeSaaz LJP slip',
+            'state' => 'DELHI',
+            'doc_initial' => 'LJP',
             'background' => 'images/letterheads/ljp_slip.jpg',
             'page' => [207.4, 137.1],
             'items' => [
@@ -195,6 +401,8 @@ return [
 
         'rjc' => [
             'name' => 'Rajco slip',
+            'state' => 'DELHI',
+            'doc_initial' => 'RJC',
             'background' => 'images/letterheads/rjc_slip.jpg',
             'page' => [209.9, 140.2],
             'items' => [
@@ -218,6 +426,8 @@ return [
 
         'ls' => [
             'name' => 'Live n Style slip',
+            'state' => 'DELHI',
+            'doc_initial' => 'LS',
             'background' => 'images/letterheads/ls_slip.jpg',
             'page' => [209.9, 140.2],
             'items' => [
@@ -242,6 +452,7 @@ return [
 
         'hsd' => [
             'name' => 'HomeSaaz Decorators slip',
+            'doc_initial' => 'HSD',
             'background' => 'images/letterheads/hsd_slip.jpg',
             'page' => [209.9, 140.2],
             'items' => [
@@ -260,16 +471,88 @@ return [
             'compact' => true,
             'party' => [6.7, 33.5, 101.6, 8.0],
             'party_fields' => ['name', 'city'],
+            // CM No. and Date box (top-right of the slip). Adjust x/y in mm if the print is off.
+            'invoice' => [118.5, 33.5, 52, 8.5],
+            // Shows "PKT No." (book slip) and "Sales" (salesman) under No./Date.
+            'invoice_pkt_sales' => true,
             'totals' => [118.5, 84.0, 52],
             'gst_box' => [4.0, 74.0],
         ],
 
+        // HOME SAAZ ( FBD ) — real Faridabad slip (artwork: fbd_slip.jpg, same artwork family
+        // as the new 'fbd' full-page one above). Column x-positions kept from the old
+        // (Noida-labelled, now 'noida') slip below — pixel measurement on this new artwork's
+        // faint photographed header row matched that grid closely (hsn/desc/gst/amount starts
+        // all within ~1mm), so same underlying column grid, different header/footer artwork.
+        // Items header band measured at 23.7-28.3mm; footer "Terms & Conditions" line at
+        // ~121mm — same no-safe-gap situation as before, so party/invoice stay empty.
+        'fbd' => [
+            'name' => 'Home Saaz NCR slip (Faridabad)',
+            'state' => 'HARYANA',
+            'doc_initial' => 'FBD',
+            'background' => 'images/letterheads/fbd_slip.jpg',
+            'page' => [210, 153.0],
+            'items' => [
+                'top' => 32.0, 'bottom' => 95.0, 'row_h' => 5.5,
+                'columns' => [
+                    ['sno', 'S.No', 4.2, 15.2, 'center'],
+                    ['hsn', 'HSN Code', 15.2, 49.1, 'left'],
+                    ['desc', 'Description', 49.1, 84.6, 'left'],
+                    ['gst', 'GST%', 84.6, 95.6, 'center'],
+                    ['qty', 'Quantity', 95.6, 113.4, 'center'],
+                    ['unit', 'Unit', 113.4, 133.7, 'center'],
+                    ['rate', 'Rate', 133.7, 157.4, 'right'],
+                    ['amount', 'Amount', 157.4, 176.1, 'right'],
+                ],
+            ],
+            'compact' => true,
+            'party' => [4.0, 20.0, 60.0, 4.0],
+            'party_fields' => [],
+            'invoice_pkt_sales' => false,
+            'totals' => [118.5, 96.0, 52],
+            'gst_box' => [4.0, 90.0],
+        ],
+
+        // HOMESAAZ NOIDA slip — the artwork that used to live under the 'fbd' slip key by
+        // mistake (GIP Mall, Sector 38A, GSTIN 09ACHFM3646B1ZB). Unchanged positions, just
+        // renamed and mapped to Noida's own LocationID (27).
+        'noida' => [
+            'name' => 'Home Saaz NOIDA slip',
+            'state' => 'UTTAR PRADESH',
+            'doc_initial' => 'NOIDA',
+            'background' => 'images/letterheads/noida_slip.jpg',
+            'page' => [210, 140.2],
+            'items' => [
+                'top' => 29.0, 'bottom' => 78.0, 'row_h' => 5.5,
+                'columns' => [
+                    ['sno', 'S.No', 4.2, 15.2, 'center'],
+                    ['hsn', 'HSN Code', 15.2, 49.1, 'left'],
+                    ['desc', 'Description', 49.1, 84.6, 'left'],
+                    ['gst', 'GST%', 84.6, 95.6, 'center'],
+                    ['qty', 'Quantity', 95.6, 113.4, 'center'],
+                    ['unit', 'Unit', 113.4, 133.7, 'center'],
+                    ['rate', 'Rate', 133.7, 157.4, 'right'],
+                    ['amount', 'Amount', 157.4, 176.1, 'right'],
+                ],
+            ],
+            'compact' => true,
+            'party' => [4.0, 20.0, 60.0, 4.0],
+            'party_fields' => [],
+            'invoice_pkt_sales' => false,
+            'totals' => [118.5, 80.0, 52],
+            'gst_box' => [4.0, 68.0],
+        ],
+
         'av' => [
             'name' => '37 Avenue slip',
+            'doc_initial' => 'AV',
             'background' => 'images/letterheads/av_slip.jpg',
             'page' => [210, 140.2],
             'items' => [
-                'top' => 42.0, 'bottom' => 100.0, 'row_h' => 5.6,
+                // Moved from 42.0 to 47.0: with name+address+city now printed (3 lines, ~8mm in
+                // this compact box starting at y=37.5), row 1 was landing on top of the 3rd party
+                // line ("New Delhi DELHI 110024" under "FB1713 Receipt..."). 47.0 clears it.
+                'top' => 47.0, 'bottom' => 100.0, 'row_h' => 5.6,
                 'columns' => [
                     ['sno', 'S.No', 0.0, 12.5, 'center'],
                     ['hsn', 'HSN Code', 12.5, 40.0, 'left'],
@@ -283,8 +566,18 @@ return [
             ],
             'compact' => true,
             'party' => [3.0, 37.5, 110, 11],
-            'party_fields' => ['name'],
-            // No./Date box removed for this sheet
+            // Was ['name'] only (address/city never printed) — now shows all three; item table
+            // 'top' moved down (see above) so this no longer overlaps row 1.
+            'party_fields' => ['name', 'address', 'city'],
+            // No./Date/PKT/Sales box. Was [122,5,65,28] (top-right), sitting directly on top
+            // of the artwork's own printed "37 Avenue" logo (logo occupies roughly x:127-169,
+            // y:4-25mm). The only clear gap on this sheet is x:74-127 (between the printed
+            // address block, which ends ~x:74, and the logo) x y:9-29 (between the
+            // "RETAIL INVOICE/CASH MEMO" badge, ends ~y:9, and the item header band, starts
+            // ~y:29.8) — narrow (53mm) but text wraps (no overflow:hidden/nowrap on .abs), so
+            // extra height is given room to wrap instead of spilling onto the logo.
+            'invoice' => [80.0, 15.0, 45, 14],
+            'invoice_pkt_sales' => true,
             'totals' => [110, 92.0, 60],
             'gst_box' => [8.0, 92.0],
         ],

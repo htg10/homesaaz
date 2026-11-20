@@ -19,6 +19,7 @@ class User extends Authenticatable
         'LastName',
         'EmailID',
         'Pwd',
+        'MobileNo',
         'IsActive',
         'LastLoginDate',
         'profileImage',

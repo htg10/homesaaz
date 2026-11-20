@@ -49,6 +49,10 @@
             <input type="date" id="ddTo" class="dd-input" value="{{ now()->format('Y-m-d') }}" max="{{ now()->format('Y-m-d') }}">
         </div>
 
+        <div class="dd-group">
+            <label for="ddDocNo">Doc No</label>
+            <input type="text" id="ddDocNo" class="dd-input" placeholder="Enter Doc No..." maxlength="50">
+        </div>
 
         <div class="dd-actions">
             <button type="button" class="dd-btn dd-btn-primary" id="ddApply">Apply Filter</button>
@@ -369,6 +373,7 @@ var ddLocationID = '';
 var ddDocType = '';
 var ddFrom = '';
 var ddTo = '';
+var ddDocNo = '';
 var ddSearch = '';
 var ddRows = [];
 var ddPageSize = 10;
@@ -433,6 +438,7 @@ $(document).ready(function() {
         ddDocType = $('#ddDocType').val();
         ddFrom = $('#ddFrom').val();
         ddTo = $('#ddTo').val();
+        ddDocNo = $('#ddDocNo').val();
         ddSearch = '';
 
         if (!ddLocationID) {
@@ -461,11 +467,13 @@ $(document).ready(function() {
         $('#ddDocType').val('');
         $('#ddFrom').val('{{ now()->startOfMonth()->format('Y-m-d') }}');
         $('#ddTo').val('{{ now()->format('Y-m-d') }}');
+        $('#ddDocNo').val('');
         $('#ddBadge').hide();
         ddLocationID = '';
         ddDocType = '';
         ddFrom = '';
         ddTo = '';
+        ddDocNo = '';
         ddSearch = '';
         ddRows = [];
         ddCurrentPage = 1;
@@ -520,6 +528,7 @@ function ddLoadData() {
             fromDate: ddFrom,
             toDate: ddTo,
             search: ddSearch,
+            docNo: ddDocNo,
             start: start,
             length: ddPageSize
         },
@@ -618,7 +627,11 @@ function ddRenderRows() {
 
     // Columns come from whatever the list*() query returned — shown in
     // that order, plus a leading # and a trailing Action column.
-    var cols = Object.keys(ddRows[0]);
+    // RowKey is the row's true primary key (CaMoID/RecID etc. — added so
+    // detail/PDF lookups don't rely on CMNo/RecNo, which the ERP reuses
+    // every financial year); it's only for the "View"/download link, never
+    // shown as its own column.
+    var cols = Object.keys(ddRows[0]).filter(function(c) { return c !== 'RowKey'; });
 
     var theadHtml = '<tr><th>#</th>';
     cols.forEach(function(c) {
@@ -632,7 +645,10 @@ function ddRenderRows() {
     var baseIndex = (ddCurrentPage - 1) * ddPageSize;
 
     ddRows.forEach(function(row, index) {
-        var key = row.DocKey;
+        // Prefer RowKey (true primary key) for the actual lookup; doc types
+        // that never had the reused-number bug (BookReceipt/DebitNote/
+        // CreditNote) don't have a RowKey column, so DocKey is already safe there.
+        var key = row.RowKey || row.DocKey;
         var serialNo = baseIndex + index + 1;
 
         var rowHtml = '<tr><td>' + serialNo + '</td>';

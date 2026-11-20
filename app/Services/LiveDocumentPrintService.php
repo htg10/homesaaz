@@ -5,68 +5,10 @@ namespace App\Services;
 use App\Services\Concerns\ResolvesLocationDatabase;
 use Illuminate\Support\Facades\Log;
 
-/**
- * Document Download v2 — does NOT use the DocumentPrint table at all.
- *
- * Every document type is read LIVE from its own source table, on the
- * SELECTED LOCATION's own database (Location.DatabaseName) — same
- * pattern as App\Services\FloorWiseSalesService, via the
- * ResolvesLocationDatabase trait.
- *
- * Two kinds of query per document type:
- *  - list*()   — lightweight header rows for the grid (date range + search)
- *  - detail()  — full header + line items for one document (the queries
- *                you supplied), used when a row is opened
- *
- * ⚠️ IMPORTANT — the list*() queries below are NEW: you only gave us the
- * per-document DETAIL queries, not "show me every Invoice in a date
- * range" queries. I derived these from the same tables/joins as your
- * detail queries, but they are a DRAFT — please check a few rows against
- * what you'd expect to see before relying on them. Each one is marked
- * below.
- *
- * ⚠️ Also still open from before (see each method):
- *  - quotation() / performa() / receipt() detail queries had no WHERE
- *    clause in what you supplied — `CMNo` / `RecNo` was added as a guess.
- *
- * Per-location schema differences (confirmed via AVENUE37's table list,
- * plus a 'Tax' error seen on HOMESAAZ_HSN / Noida):
- *  - `ItemUnit`, `CCard`, `ItemCat`, `Country`, `SiteMan`, `TaxForm`,
- *    `TempPer`, `Tax` do not exist in every location's database —
- *    AVENUE37 has none of the first seven, HOMESAAZ_HSN has no `Tax`.
- *    Different locations are missing different tables, so every one of
- *    these is checked independently per-connection, not assumed from
- *    one location's result.
- *  - `SiteMan` and `TaxForm` were joined in your original queries but
- *    never actually selected anywhere — those joins were just removed.
- *  - `ItemUnit`, `CCard`, `ItemCat`, `Country`, `Tax` ARE used (columns
- *    are selected from them), so those joins are now OPTIONAL: see
- *    optionalJoin()/optionalColumn() below — if the table doesn't exist
- *    on the current location's database, the join is skipped and the
- *    column comes back NULL instead of the whole query erroring.
- *  - `TempPer` (performa()'s `INNER JOIN TempPer`) has been REMOVED
- *    entirely rather than made optional: it's an INNER JOIN, so on a
- *    location where it doesn't exist/doesn't match, it would silently
- *    return zero rows rather than erroring — worse than just dropping
- *    it. If TempPer turns out to matter for filtering in some location,
- *    let me know and we'll re-add it properly.
- *  - If another location is missing a DIFFERENT table than these seven,
- *    the query for that table will still error — send the error message
- *    the same way and I'll add it to this resilient list.
- */
 class LiveDocumentPrintService
 {
     use ResolvesLocationDatabase;
 
-    /**
-     * Some location databases don't have every table (confirmed: AVENUE37
-     * has no ItemUnit and no CCard table at all — not a naming
-     * difference, they're simply absent there). Rather than let the
-     * whole query fail, optional joins are built through the two helpers
-     * below: if the table isn't in THIS connection's database, the join
-     * is skipped and the column comes back as NULL instead of erroring.
-     * Cached per database so this check runs once, not once per request.
-     */
     private function tableExists($connection, string $table): bool
     {
         $database = $connection->getDatabaseName();
@@ -79,7 +21,8 @@ class LiveDocumentPrintService
                     'SELECT COUNT(*) AS Cnt FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = ?',
                     [$table]
                 );
-                return !empty($row) && (int) $row->Cnt > 0;
+
+                return ! empty($row) && (int) $row->Cnt > 0;
             }
         );
     }
@@ -87,25 +30,23 @@ class LiveDocumentPrintService
     /** `LEFT OUTER JOIN <table> AS <alias> ON <onClause>`, or '' if the table doesn't exist on this connection. */
     private function optionalJoin($connection, string $table, string $alias, string $onClause): string
     {
-        if (!$this->tableExists($connection, $table)) {
+        if (! $this->tableExists($connection, $table)) {
             return '';
         }
+
         return "LEFT OUTER JOIN {$table} AS {$alias} ON {$onClause}";
     }
 
     /** `<alias>.<column> AS <asName>`, or `NULL AS <asName>` if the table backing $alias doesn't exist on this connection. */
     private function optionalColumn($connection, string $table, string $alias, string $column, string $asName): string
     {
-        if (!$this->tableExists($connection, $table)) {
+        if (! $this->tableExists($connection, $table)) {
             return "NULL AS {$asName}";
         }
+
         return "{$alias}.{$column} AS {$asName}";
     }
 
-    /**
-     * Document types this module currently supports (key => label).
-     * The key is also the method-name suffix used internally.
-     */
     public static function docTypes(): array
     {
         return [
@@ -143,18 +84,18 @@ class LiveDocumentPrintService
      *
      * @return array{data: array, database: string, recordsTotal: int, recordsFiltered: int}
      */
-    public function list(string $docType, int $locationId, string $dateFrom, string $dateTo, string $search = '', int $start = 0, int $length = 50): array
+    public function list(string $docType, int $locationId, string $dateFrom, string $dateTo, string $search = '', string $docNo = '', int $start = 0, int $length = 50): array
     {
         $connection = self::connectionForLocation($locationId);
         $database = self::databaseForLocation($locationId);
 
         $method = 'list'.ucfirst($docType);
-        if (!method_exists($this, $method)) {
+        if (! method_exists($this, $method)) {
             throw new \InvalidArgumentException("Unknown document type \"{$docType}\".");
         }
 
         try {
-            [$sql, $bindings] = $this->{$method}($connection, $dateFrom, $dateTo, $search);
+            [$sql, $bindings] = $this->{$method}($connection, $dateFrom, $dateTo, $search, $docNo);
 
             // Strip the trailing ORDER BY so the query can be wrapped as a
             // derived table; ordering + paging are applied in SQL Server.
@@ -203,22 +144,13 @@ class LiveDocumentPrintService
         ];
     }
 
-    /**
-     * All list*() methods now return the full set of HEADER-level columns
-     * (everything your detail query has at the CashMemo/TblQutation/etc.
-     * header level) — not just DocNo/Date/Party/Amount. Line-item columns
-     * (one row per product) are still only in detail() since a list row
-     * is one document, not one line.
-     *
-     * DocKey/DocDate/PartyName/Amount are kept as the first 4 columns
-     * (the frontend uses these 4 by name for sorting/the View button) —
-     * everything after that is extra and shown as additional columns.
-     */
-    private function listInvoice($connection, string $from, string $to, string $search): array
+   
+    private function listInvoice($connection, string $from, string $to, string $search, string $docNo = ''): array
     {
-        $sql = "
+        $sql = '
             SELECT
                 CashMemo.CMNo AS DocKey,
+                CashMemo.CaMoID AS RowKey,
                 CashMemo.CMDate AS DocDate,
                 Accounts_1.AccName AS PartyName,
                 (SELECT SUM(d.Amount) FROM CashMemoDet d WHERE d.CaMoID = CashMemo.CaMoID) AS Amount,
@@ -237,22 +169,24 @@ class LiveDocumentPrintService
             LEFT OUTER JOIN Accounts AS Accounts_1 ON CashMemo.AccountID = Accounts_1.AccountID
             LEFT OUTER JOIN Address ON Accounts_1.AccountID = Address.AccountID
             LEFT OUTER JOIN City ON Address.CityID = City.CityID
-            LEFT OUTER JOIN Employee ON CashMemo.SiteManID = Employee.EmployeeID
+            LEFT OUTER JOIN Employee ON CashMemo.SalManID = Employee.EmployeeID
             LEFT OUTER JOIN Employee AS Employee_1 ON CashMemo.TailorID = Employee_1.EmployeeID
             WHERE CashMemo.FInvoice = 1 AND CashMemo.CC = 0
                 AND CashMemo.CMDate BETWEEN ? AND ?
-                ".$this->searchClause('CashMemo.CMNo', 'Accounts_1.AccName', $search)."
+                '.$this->searchClause('CashMemo.CMNo', 'Accounts_1.AccName', $search).'
+                '.$this->docNoClause('CashMemo.CMNo', $docNo).'
             ORDER BY CashMemo.CMDate DESC
-        ";
+        ';
 
-        return [$sql, $this->bindings($from, $to, $search, 2)];
+        return [$sql, $this->bindings($from, $to, $search, 2, $docNo)];
     }
 
-    private function listCreditCardInvoice($connection, string $from, string $to, string $search): array
+    private function listCreditCardInvoice($connection, string $from, string $to, string $search, string $docNo = ''): array
     {
-        $sql = "
+        $sql = '
             SELECT
                 CashMemo.CMNo AS DocKey,
+                CashMemo.CaMoID AS RowKey,
                 CashMemo.CMDate AS DocDate,
                 Accounts_1.AccName AS PartyName,
                 (SELECT SUM(d.Amount) FROM CashMemoDet d WHERE d.CaMoID = CashMemo.CaMoID) AS Amount,
@@ -271,26 +205,25 @@ class LiveDocumentPrintService
             LEFT OUTER JOIN Accounts AS Accounts_1 ON CashMemo.AccountID = Accounts_1.AccountID
             LEFT OUTER JOIN Address ON Accounts_1.AccountID = Address.AccountID
             LEFT OUTER JOIN City ON Address.CityID = City.CityID
-            LEFT OUTER JOIN Employee ON CashMemo.SiteManID = Employee.EmployeeID
+            LEFT OUTER JOIN Employee ON CashMemo.SalManID = Employee.EmployeeID
             LEFT OUTER JOIN Employee AS Employee_1 ON CashMemo.TailorID = Employee_1.EmployeeID
             WHERE CashMemo.FInvoice = 1 AND CashMemo.CC = 1
                 AND CashMemo.CMDate BETWEEN ? AND ?
-                ".$this->searchClause('CashMemo.CMNo', 'Accounts_1.AccName', $search)."
+                '.$this->searchClause('CashMemo.CMNo', 'Accounts_1.AccName', $search).'
+                '.$this->docNoClause('CashMemo.CMNo', $docNo).'
             ORDER BY CashMemo.CMDate DESC
-        ";
+        ';
 
-        return [$sql, $this->bindings($from, $to, $search, 2)];
+        return [$sql, $this->bindings($from, $to, $search, 2, $docNo)];
     }
 
-    private function listCashMemo($connection, string $from, string $to, string $search): array
+    private function listCashMemo($connection, string $from, string $to, string $search, string $docNo = ''): array
     {
-        // ⚠️ Accounts_1 here joins via BankID (same as your detail query) —
-        // that's the payment/bank account, not necessarily the customer.
-        // CashMemo didn't have an obvious customer-name column in what you
-        // supplied. Confirm this is the right "party" to show.
-        $sql = "
+
+        $sql = '
             SELECT
                 CashMemo.CMNo AS DocKey,
+                CashMemo.CaMoID AS RowKey,
                 CashMemo.CMDate AS DocDate,
                 Accounts_1.AccName AS PartyName,
                 CashMemo.NetAmt AS Amount,
@@ -309,18 +242,20 @@ class LiveDocumentPrintService
             LEFT OUTER JOIN Employee ON CashMemo.SalManID = Employee.EmployeeID
             WHERE CashMemo.FCashMemo = 1
                 AND CashMemo.CMDate BETWEEN ? AND ?
-                ".$this->searchClause('CashMemo.CMNo', 'Accounts_1.AccName', $search)."
+                '.$this->searchClause('CashMemo.CMNo', 'Accounts_1.AccName', $search).'
+                '.$this->docNoClause('CashMemo.CMNo', $docNo).'
             ORDER BY CashMemo.CMDate DESC
-        ";
+        ';
 
-        return [$sql, $this->bindings($from, $to, $search, 2)];
+        return [$sql, $this->bindings($from, $to, $search, 2, $docNo)];
     }
 
-    private function listQuotation($connection, string $from, string $to, string $search): array
+    private function listQuotation($connection, string $from, string $to, string $search, string $docNo = ''): array
     {
-        $sql = "
+        $sql = '
             SELECT
                 TblQutation.CMNo AS DocKey,
+                TblQutation.CaMoID AS RowKey,
                 TblQutation.CMDate AS DocDate,
                 Accounts.AccName AS PartyName,
                 (SELECT SUM(d.Amount) FROM TblQutationDet d WHERE d.CaMoID = TblQutation.CaMoID) AS Amount,
@@ -342,19 +277,18 @@ class LiveDocumentPrintService
             LEFT OUTER JOIN Employee ON TblQutation.SiteManID = Employee.EmployeeID
             LEFT OUTER JOIN Employee AS Employee_1 ON TblQutation.TailorID = Employee_1.EmployeeID
             WHERE TblQutation.CMDate BETWEEN ? AND ?
-                ".$this->searchClause('TblQutation.CMNo', 'Accounts.AccName', $search)."
+                '.$this->searchClause('TblQutation.CMNo', 'Accounts.AccName', $search).'
+                '.$this->docNoClause('TblQutation.CMNo', $docNo).'
             ORDER BY TblQutation.CMDate DESC
-        ";
+        ';
 
-        return [$sql, $this->bindings($from, $to, $search, 2)];
+        return [$sql, $this->bindings($from, $to, $search, 2, $docNo)];
     }
 
-    private function listBookReceipt($connection, string $from, string $to, string $search): array
+    private function listBookReceipt($connection, string $from, string $to, string $search, string $docNo = ''): array
     {
-        // Key is CaMoID (book receipt's detail query takes @CMID = CaMoID,
-        // not a document number). No customer name available in the
-        // original query — showing the salesman name instead.
-        $sql = "
+
+        $sql = '
             SELECT
                 BookReceipt.CaMoID AS DocKey,
                 BookReceipt.CMDate AS DocDate,
@@ -375,19 +309,21 @@ class LiveDocumentPrintService
                 GROUP BY bd.CaMoID
             ) bp ON bp.CaMoID = BookReceipt.CaMoID
             WHERE BookReceipt.CMDate BETWEEN ? AND ?
-                ".$this->searchClause('CAST(BookReceipt.CaMoID AS VARCHAR(50))', null, $search)."
+                '.$this->searchClause('CAST(BookReceipt.CaMoID AS VARCHAR(50))', null, $search).'
+                '.$this->docNoClause('CAST(BookReceipt.CaMoID AS VARCHAR(50))', $docNo).'
             ORDER BY BookReceipt.CMDate DESC
-        ";
+        ';
 
-        return [$sql, $this->bindings($from, $to, $search, 1)];
+        return [$sql, $this->bindings($from, $to, $search, 1, $docNo)];
     }
 
-    private function listReceipt($connection, string $from, string $to, string $search): array
+    private function listReceipt($connection, string $from, string $to, string $search, string $docNo = ''): array
     {
         // ⚠️ Same assumption as detail(): Receipt.RecNo used as the key.
-        $sql = "
+        $sql = '
             SELECT
                 Receipt.RecNo AS DocKey,
+                Receipt.RecID AS RowKey,
                 Receipt.RecDate AS DocDate,
                 Accounts.AccName AS PartyName,
                 Receipt.Amount AS Amount,
@@ -405,16 +341,17 @@ class LiveDocumentPrintService
             LEFT OUTER JOIN Address ON Accounts.AccountID = Address.AccountID
             LEFT OUTER JOIN City ON Address.CityID = City.CityID
             WHERE Receipt.RecDate BETWEEN ? AND ?
-                ".$this->searchClause('Receipt.RecNo', 'Accounts.AccName', $search)."
+                '.$this->searchClause('Receipt.RecNo', 'Accounts.AccName', $search).'
+                '.$this->docNoClause('Receipt.RecNo', $docNo).'
             ORDER BY Receipt.RecDate DESC
-        ";
+        ';
 
-        return [$sql, $this->bindings($from, $to, $search, 2)];
+        return [$sql, $this->bindings($from, $to, $search, 2, $docNo)];
     }
 
-    private function listDebitNote($connection, string $from, string $to, string $search): array
+    private function listDebitNote($connection, string $from, string $to, string $search, string $docNo = ''): array
     {
-        $sql = "
+        $sql = '
             SELECT
                 Cheque.ChequeID AS DocKey,
                 Cheque.ChequeDate AS DocDate,
@@ -431,16 +368,17 @@ class LiveDocumentPrintService
             LEFT JOIN Address ON Accounts.AccountID = Address.AccountID
             LEFT JOIN City ON Address.CityID = City.CityID
             WHERE Cheque.ChequeDate BETWEEN ? AND ?
-                ".$this->searchClause('CAST(Cheque.ChequeID AS VARCHAR(50))', 'Accounts.AccName', $search)."
+                '.$this->searchClause('CAST(Cheque.ChequeID AS VARCHAR(50))', 'Accounts.AccName', $search).'
+                '.$this->docNoClause('CAST(Cheque.ChequeID AS VARCHAR(50))', $docNo).'
             ORDER BY Cheque.ChequeDate DESC
-        ";
+        ';
 
-        return [$sql, $this->bindings($from, $to, $search, 2)];
+        return [$sql, $this->bindings($from, $to, $search, 2, $docNo)];
     }
 
-    private function listCreditNote($connection, string $from, string $to, string $search): array
+    private function listCreditNote($connection, string $from, string $to, string $search, string $docNo = ''): array
     {
-        $sql = "
+        $sql = '
             SELECT
                 CreditNote.CrId AS DocKey,
                 CreditNote.CrDate AS DocDate,
@@ -458,21 +396,21 @@ class LiveDocumentPrintService
             LEFT JOIN Address ON Accounts.AccountID = Address.AccountID
             LEFT JOIN City ON Address.CityID = City.CityID
             WHERE CreditNote.CrDate BETWEEN ? AND ?
-                ".$this->searchClause('CreditNote.CrNo', 'Accounts.AccName', $search)."
+                '.$this->searchClause('CreditNote.CrNo', 'Accounts.AccName', $search).'
+                '.$this->docNoClause('CreditNote.CrNo', $docNo).'
             ORDER BY CreditNote.CrDate DESC
-        ";
+        ';
 
-        return [$sql, $this->bindings($from, $to, $search, 2)];
+        return [$sql, $this->bindings($from, $to, $search, 2, $docNo)];
     }
 
-    private function listPerforma($connection, string $from, string $to, string $search): array
+    private function listPerforma($connection, string $from, string $to, string $search, string $docNo = ''): array
     {
-        // Note: deliberately NOT joining TempPer here (see class docblock) —
-        // a date-range listing of Performa doesn't need it. detail() still
-        // keeps it since that's your original query.
-        $sql = "
+
+        $sql = '
             SELECT
                 Performa.CMNo AS DocKey,
+                Performa.CaMoID AS RowKey,
                 Performa.CMDate AS DocDate,
                 Accounts_1.AccName AS PartyName,
                 (SELECT SUM(d.Amount) FROM PerformaDet d WHERE d.CaMoID = Performa.CaMoID) AS Amount,
@@ -490,11 +428,12 @@ class LiveDocumentPrintService
             LEFT OUTER JOIN Employee ON Performa.SiteManID = Employee.EmployeeID
             LEFT OUTER JOIN Employee AS Employee_1 ON Performa.TailorID = Employee_1.EmployeeID
             WHERE Performa.CMDate BETWEEN ? AND ?
-                ".$this->searchClause('Performa.CMNo', 'Accounts_1.AccName', $search)."
+                '.$this->searchClause('Performa.CMNo', 'Accounts_1.AccName', $search).'
+                '.$this->docNoClause('Performa.CMNo', $docNo).'
             ORDER BY Performa.CMDate DESC
-        ";
+        ';
 
-        return [$sql, $this->bindings($from, $to, $search, 2)];
+        return [$sql, $this->bindings($from, $to, $search, 2, $docNo)];
     }
 
     /* ==================================================================
@@ -506,7 +445,7 @@ class LiveDocumentPrintService
         $connection = self::connectionForLocation($locationId);
 
         $method = 'detail'.ucfirst($docType);
-        if (!method_exists($this, $method)) {
+        if (! method_exists($this, $method)) {
             throw new \InvalidArgumentException("Unknown document type \"{$docType}\".");
         }
 
@@ -526,7 +465,7 @@ class LiveDocumentPrintService
 
         $sql = "
             SELECT
-                CashMemo.CMNo, CashMemo.CMDate, CashMemo.SalManID, CashMemo.AuthBY, CashMemo.AddDiscAmt, CashMemo.RoundDisc, CashMemo.SalesSchemeName, CashMemo.CartAmt, CashMemo.SiteManID, CashMemo.UserName, CashMemo.RemarksP, CashMemo.EWAYBILL, CashMemo.IRN, CashMemo.QRImage, CashMemo.CCTOGSTID,
+                CashMemo.CMNo, CashMemo.CMDate, CashMemo.SalManID, CashMemo.AuthBY, CashMemo.GrossAmt, CashMemo.DiscAmt, CashMemo.TaxAmt, CashMemo.NetAmt, CashMemo.AddDiscAmt, CashMemo.RoundDisc, CashMemo.SalesSchemeName, CashMemo.CartAmt, CashMemo.SiteManID, CashMemo.UserName, CashMemo.RemarksP, CashMemo.EWAYBILL, CashMemo.IRN, CashMemo.QRImage, CashMemo.CCTOGSTID,
                 CashMemoDet.CaMoDetID, CashMemoDet.Quantity, CashMemoDet.Rate, CashMemoDet.ORate, CashMemoDet.TaxID, CashMemoDet.TaxPrate, CashMemoDet.TaxAmt, CashMemoDet.DiscPct, CashMemoDet.DiscAmt, CashMemoDet.Amount, CashMemoDet.NetTax, CashMemoDet.IncTax, CashMemoDet.ExTax, CashMemoDet.ItemCode, CashMemoDet.DiscountAmount, CashMemoDet.Actualdisc, CashMemoDet.IUnit, CashMemoDet.TQty, CashMemoDet.Mat, CashMemoDet.DiscNotAllow,
                 Employee.EmpName AS SiteManName,
                 Employee_1.EmpName AS TailorName,
@@ -537,12 +476,13 @@ class LiveDocumentPrintService
                 Address.Address, Address.State, Address.PIN, Address.Cell, Address.CSTNO,
                 Address_gst.Address AS GstAddress, Address_gst.State AS GstState, Address_gst.Cell AS GstCell, Address_gst.CSTNO AS GstCSTNO,
                 Title_gst.TitleName AS GstTitleName,
-                ItemDet.HSNCODE,
+                ItemDet.HSNCODE, ItemDet.ItemCode AS MasterItemCode,
                 {$unitCol},
                 City.Name AS CityName,
                 {$countryCol},
                 City_gst.Name AS GstCityName,
                 AliasItem.ItemName,
+                AliasItem_1.ItemName AS ItemName1,
                 {$catCol}
             FROM
                 CashMemo
@@ -551,7 +491,7 @@ class LiveDocumentPrintService
                 LEFT OUTER JOIN AliasItem ON CashMemoDet.AliasID = AliasItem.AliasID
                 LEFT OUTER JOIN ItemDet ON CashMemoDet.ItemDetID = ItemDet.ItemDetID
                 LEFT OUTER JOIN AliasItem AS AliasItem_1 ON ItemDet.ItemID = AliasItem_1.AliasID
-                LEFT OUTER JOIN Employee ON CashMemo.SiteManID = Employee.EmployeeID
+                LEFT OUTER JOIN Employee ON CashMemo.SalManID = Employee.EmployeeID
                 LEFT OUTER JOIN Employee AS Employee_1 ON CashMemo.TailorID = Employee_1.EmployeeID
                 LEFT OUTER JOIN Accounts AS Accounts_1 ON CashMemo.AccountID = Accounts_1.AccountID
                 LEFT OUTER JOIN Address ON Accounts_1.AccountID = Address.AccountID
@@ -566,7 +506,7 @@ class LiveDocumentPrintService
                 LEFT OUTER JOIN City AS City_GST ON Address_GST.CityID = City_GST.CityID
                 LEFT OUTER JOIN Title AS Title_gst ON Accounts_GST.TitleID = Title_gst.TitleId
             WHERE
-                CashMemo.FInvoice = 1 AND CashMemo.CC = 0 AND CashMemo.CMNo = ?
+                CashMemo.FInvoice = 1 AND CashMemo.CC = 0 AND CashMemo.CaMoID = ?
             ORDER BY CashMemoDet.CaMoDetID ASC
         ";
 
@@ -586,7 +526,7 @@ class LiveDocumentPrintService
 
         $sql = "
             SELECT
-                CashMemo.CMNo, CashMemo.CMDate, CashMemo.SalManID, CashMemo.AuthBY, CashMemo.AddDiscAmt, CashMemo.RoundDisc, CashMemo.SalesSchemeName, CashMemo.CartAmt, CashMemo.SiteManID, CashMemo.UserName, CashMemo.RemarksP, CashMemo.EWAYBILL, CashMemo.IRN, CashMemo.QRImage, CashMemo.CCTOGSTID,
+                CashMemo.CMNo, CashMemo.CMDate, CashMemo.SalManID, CashMemo.AuthBY, CashMemo.GrossAmt, CashMemo.DiscAmt, CashMemo.TaxAmt, CashMemo.NetAmt, CashMemo.AddDiscAmt, CashMemo.RoundDisc, CashMemo.SalesSchemeName, CashMemo.CartAmt, CashMemo.SiteManID, CashMemo.UserName, CashMemo.RemarksP, CashMemo.EWAYBILL, CashMemo.IRN, CashMemo.QRImage, CashMemo.CCTOGSTID,
                 CashMemoDet.CaMoDetID, CashMemoDet.Quantity, CashMemoDet.Rate, CashMemoDet.ORate, CashMemoDet.TaxID, CashMemoDet.TaxPrate, CashMemoDet.TaxAmt, CashMemoDet.DiscPct, CashMemoDet.DiscAmt, CashMemoDet.Amount, CashMemoDet.NetTax, CashMemoDet.IncTax, CashMemoDet.ExTax, CashMemoDet.ItemCode, CashMemoDet.DiscountAmount, CashMemoDet.Actualdisc, CashMemoDet.IUnit, CashMemoDet.TQty, CashMemoDet.Mat, CashMemoDet.DiscNotAllow,
                 Employee.EmpName AS SiteManName,
                 Employee_1.EmpName AS TailorName,
@@ -597,12 +537,13 @@ class LiveDocumentPrintService
                 Address.Address, Address.State, Address.PIN, Address.Cell, Address.CSTNO,
                 Address_gst.Address AS GstAddress, Address_gst.State AS GstState, Address_gst.Cell AS GstCell, Address_gst.CSTNO AS GstCSTNO,
                 Title_gst.TitleName AS GstTitleName,
-                ItemDet.HSNCODE,
+                ItemDet.HSNCODE, ItemDet.ItemCode AS MasterItemCode,
                 {$unitCol},
                 City.Name AS CityName,
                 {$countryCol},
                 City_gst.Name AS GstCityName,
                 AliasItem.ItemName,
+                AliasItem_1.ItemName AS ItemName1,
                 {$catCol}
             FROM
                 CashMemo
@@ -611,7 +552,7 @@ class LiveDocumentPrintService
                 LEFT OUTER JOIN AliasItem ON CashMemoDet.AliasID = AliasItem.AliasID
                 LEFT OUTER JOIN ItemDet ON CashMemoDet.ItemDetID = ItemDet.ItemDetID
                 LEFT OUTER JOIN AliasItem AS AliasItem_1 ON ItemDet.ItemID = AliasItem_1.AliasID
-                LEFT OUTER JOIN Employee ON CashMemo.SiteManID = Employee.EmployeeID
+                LEFT OUTER JOIN Employee ON CashMemo.SalManID = Employee.EmployeeID
                 LEFT OUTER JOIN Employee AS Employee_1 ON CashMemo.TailorID = Employee_1.EmployeeID
                 LEFT OUTER JOIN Accounts AS Accounts_1 ON CashMemo.AccountID = Accounts_1.AccountID
                 LEFT OUTER JOIN Address ON Accounts_1.AccountID = Address.AccountID
@@ -626,7 +567,7 @@ class LiveDocumentPrintService
                 LEFT OUTER JOIN City AS City_GST ON Address_GST.CityID = City_GST.CityID
                 LEFT OUTER JOIN Title AS Title_gst ON Accounts_GST.TitleID = Title_gst.TitleId
             WHERE
-                CashMemo.FInvoice = 1 AND CashMemo.CC = 1 AND CashMemo.CMNo = ?
+                CashMemo.FInvoice = 1 AND CashMemo.CC = 1 AND CashMemo.CaMoID = ?
             ORDER BY CashMemoDet.CaMoDetID ASC
         ";
 
@@ -639,31 +580,31 @@ class LiveDocumentPrintService
         $ccardJoin = $this->optionalJoin($connection, 'CCard', 'CCard', 'CashMemo.CCardID = CCard.CCardID');
         $catCol = $this->optionalColumn($connection, 'ItemCat', 'ItemCat', 'Name', 'ItemCatName');
         $catJoin = $this->optionalJoin($connection, 'ItemCat', 'ItemCat', 'ItemDet.AliasID = ItemCat.ItemCatID');
-        // Note: the original query joins a table named "ItemUnIt" (no AS —
-        // that's its real name here) AND separately "ItemUnit AS ItemUnIt_1".
-        // SQL Server's default collation is case-insensitive, so these are
-        // almost certainly the SAME table referenced twice with different
-        // ON conditions — both covered by the one ItemUnit existence check.
         $unitAliasCol = $this->optionalColumn($connection, 'ItemUnit', 'ItemUnIt', 'Name', 'UnitName2');
         $unitAlias1Col = $this->optionalColumn($connection, 'ItemUnit', 'ItemUnIt_1', 'Name', 'UnitName1');
         $unitAliasJoin = $this->optionalJoin($connection, 'ItemUnit', 'ItemUnIt', 'AliasItem_1.UnitID = ItemUnIt.IUID');
         $unitAlias1Join = $this->optionalJoin($connection, 'ItemUnit', 'ItemUnIt_1', 'ItemDet.UnitID = ItemUnIt_1.IUID');
+        // Tax name (IGST / GST) is needed to print IGST vs CGST+SGST breakdown.
+        $taxCol = $this->optionalColumn($connection, 'Tax', 'Tax', 'Name', 'TaxName');
+        $taxJoin = $this->optionalJoin($connection, 'Tax', 'Tax', 'CashMemoDet.TaxID = Tax.TaxID');
 
         $sql = "
             SELECT
                 CashMemo.CMNo, CashMemo.CMDate, CashMemo.SalManID, CashMemo.GrossAmt, CashMemo.DiscAmt, CashMemo.TaxAmt, CashMemo.NetAmt, CashMemo.CCardID, CashMemo.BankID, CashMemo.BillAmt, CashMemo.SlipNo, CashMemo.ApprovalNo, CashMemo.CMCancelled, CashMemo.Remarks, CashMemo.AddDiscAmt, CashMemo.RoundDisc, CashMemo.SalesSchemeName, CashMemo.CartAmt, CashMemo.FInvoice, CashMemo.SiteManID, CashMemo.AdvancePayment, CashMemo.TCustName, CashMemo.TCustAdd, CashMemo.CCRefno,
-                CashMemoDet.CaMoDetID, CashMemoDet.ItemCode, CashMemoDet.Quantity, CashMemoDet.ORate, CashMemoDet.TaxPrate, CashMemoDet.TaxAmt, CashMemoDet.DiscPct, CashMemoDet.DiscAmt, CashMemoDet.Amount, CashMemoDet.NetTax, CashMemoDet.IncTax, CashMemoDet.ExTax, CashMemoDet.BookSlipNum, CashMemoDet.DiscountAmount, CashMemoDet.Actualdisc, CashMemoDet.Mat, CashMemoDet.DiscNotAllow,
+                CashMemoDet.CaMoDetID, CashMemoDet.ItemCode, CashMemoDet.Quantity, CashMemoDet.Rate, CashMemoDet.ORate, CashMemoDet.TaxPrate, CashMemoDet.TaxAmt, CashMemoDet.DiscPct, CashMemoDet.DiscAmt, CashMemoDet.Amount, CashMemoDet.NetTax, CashMemoDet.IncTax, CashMemoDet.ExTax, CashMemoDet.BookSlipNum, CashMemoDet.DiscountAmount, CashMemoDet.Actualdisc, CashMemoDet.Mat, CashMemoDet.DiscNotAllow,
                 {$ccardCol},
                 Accounts_1.AccName,
                 Address.Address AS Address, City.Name AS CityName, Address.CSTNO, Address.PIN,
                 Employee.EmpName,
-                ItemDet.HSNCODE,
+                ItemDet.HSNCODE, ItemDet.ItemCode AS MasterItemCode,
                 AliasItem.ItemName,
+                AliasItem_1.ItemName AS ItemName1,
                 BookSlip.FlagB,
                 Floor.FloorName,
                 {$catCol},
                 {$unitAlias1Col},
-                {$unitAliasCol}
+                {$unitAliasCol},
+                {$taxCol}
             FROM
                 CashMemo
                 LEFT OUTER JOIN CashMemoDet ON CashMemo.CaMoID = CashMemoDet.CaMoID
@@ -680,15 +621,25 @@ class LiveDocumentPrintService
                 LEFT OUTER JOIN Floor ON BookSlip.FloorID = Floor.FloorID
                 {$unitAlias1Join}
                 {$catJoin}
+                {$taxJoin}
             WHERE
-                CashMemo.FCashMemo = 1 AND CashMemo.CMNo = ?
+                CashMemo.FCashMemo = 1 AND CashMemo.CaMoID = ?
             ORDER BY CashMemoDet.CaMoDetID ASC
         ";
 
-        return $this->select($connection, $sql, [$cmNo]);
+        $rows = $this->select($connection, $sql, [$cmNo]);
+        // Cash memo only: Item Code column shows the item name (category) and the Quantity column shows the unit name (e.g. "3 PCS SET").
+        foreach ($rows as $row) {
+            $itemLabel = trim((string) ($row->ItemCatName ?? ''));
+            $unitLabel = trim((string) ($row->UnitName1 ?? ($row->UnitName2 ?? '')));
+            $row->CmItemLabel = $itemLabel !== '' ? $itemLabel : null;
+            $row->CmQtyLabel = $unitLabel !== '' ? $unitLabel : null;
+        }
+
+        return $rows;
     }
 
-    /** ⚠️ assumed `TblQutation.CMNo = ?` — confirm (see class docblock) */
+    /** $cmNo here is actually TblQutation.CaMoID (see class docblock — CMNo is reused per year) */
     private function detailQuotation($connection, string $cmNo): array
     {
         $unitCol = $this->optionalColumn($connection, 'ItemUnit', 'ItemUnIt', 'Name', 'UnitName');
@@ -705,7 +656,7 @@ class LiveDocumentPrintService
                 Employee.EmpName AS SiteManName,
                 Employee_1.EmpName AS TailorName,
                 TblQutationDet.CaMoDetID, TblQutationDet.ItemDetID, TblQutationDet.Quantity, TblQutationDet.Rate, TblQutationDet.ORate, TblQutationDet.TaxPrate, TblQutationDet.TaxAmt, TblQutationDet.DiscPct, TblQutationDet.Amount, TblQutationDet.NetTax, TblQutationDet.IncTax, TblQutationDet.ExTax, TblQutationDet.ItemCode, TblQutationDet.DiscountAmount, TblQutationDet.Actualdisc, TblQutationDet.IUnit, TblQutationDet.TQty, TblQutationDet.Mat, TblQutationDet.CompName,
-                ItemDet.HSNCODE,
+                ItemDet.HSNCODE, ItemDet.ItemCode AS MasterItemCode,
                 {$taxCol},
                 AliasItem.ItemName,
                 Address.Address, Address.Cell, Address.CSTNO,
@@ -731,7 +682,7 @@ class LiveDocumentPrintService
                 {$catJoin}
                 {$unitJoin}
             WHERE
-                TblQutation.CMNo = ?
+                TblQutation.CaMoID = ?
             ORDER BY TblQutationDet.CaMoDetID ASC
         ";
 
@@ -758,12 +709,12 @@ class LiveDocumentPrintService
                 BookReceiptDet.BookSlipNum, BookReceiptDet.AliasName,
                 {$unitCol}, BookReceiptDet.Quantity, BookReceiptDet.ORate,
                 BookReceiptDet.TaxAmt, BookReceiptDet.Amount,
-                BookReceiptDet.DiscountAmount, BookReceiptDet.IncTax,
+                BookReceiptDet.DiscountAmount, BookReceiptDet.DiscAmt, BookReceiptDet.IncTax,
                 BookReceiptDet.DiscPct, BookReceiptDet.TaxPrate,
                 BookReceiptDet.CaMoDetID, BookReceiptDet.ItemCode, BookReceiptDet.AliasID,
                 BookReceipt.CMDate, BookReceipt.GrossAmt, BookReceipt.AddDiscAmt,
                 BookReceipt.AddDiscPct, BookReceipt.CartAmt, BookReceipt.RoundDisc,
-                BookReceipt.NetAmt, Floor.FloorName, Employee.EmpName AS name, BookSlip.FlagB,
+                BookReceipt.NetAmt, Floor.FloorName, Employee.EmpName AS EmpName, BookSlip.FlagB,
                 {$catCol},
                 BookReceipt.USERNAME, BookReceipt.UseDate,
                 ((BookReceiptDet.Quantity * BookReceiptDet.ORate) * BookReceiptDet.TaxPrate / 100) AS ActualTax
@@ -784,12 +735,12 @@ class LiveDocumentPrintService
         return $this->select($connection, $sql, [$caMoId]);
     }
 
-    /** ⚠️ assumed `Receipt.RecNo = ?` — confirm (see class docblock) */
+    /** $recNo here is actually Receipt.RecID (see class docblock — RecNo is reused per year) */
     private function detailReceipt($connection, string $recNo): array
     {
-        $sql = "
+        $sql = '
             SELECT
-                Receipt.RecID, Receipt.RecNo, Receipt.RecDate, Receipt.PayMode, Receipt.Amount, Receipt.CheqNo, Receipt.CheqDate, Receipt.Advance, Receipt.MadeBy, Receipt.Remarks, Receipt.SalesSchemeName, Receipt.Visiting, Receipt.RecDisc, Receipt.RecAddDisc, Receipt.MO, Receipt.YR, Receipt.TempR,
+                Receipt.RecID, Receipt.RecNo, Receipt.RecDate, Receipt.PayMode, Receipt.Amount, Receipt.CheqNo, Receipt.CheqDate, Receipt.Advance, Receipt.MadeBy, Receipt.Remarks, Receipt.SalesSchemeName, Receipt.Visiting, Receipt.RecDisc, Receipt.recadddisc AS RecAddDisc, Receipt.MO, Receipt.YR, Receipt.TempR,
                 Accounts.AccName,
                 Address.Address, Address.State, Address.PIN, Address.Phone, Address.Cell, Address.CSTNO,
                 Title.TitleName,
@@ -801,8 +752,8 @@ class LiveDocumentPrintService
                 LEFT OUTER JOIN City ON Address.CityID = City.CityID
                 LEFT OUTER JOIN Title ON Accounts.TitleID = Title.TitleID
             WHERE
-                Receipt.RecNo = ?
-        ";
+                Receipt.RecID = ?
+        ';
 
         return $this->select($connection, $sql, [$recNo]);
     }
@@ -822,7 +773,7 @@ class LiveDocumentPrintService
                 Address.Address + '  ' + City.Name + '  ' + Address.State AS Address,
                 {$unitCol},
                 {$catCol},
-                Design.Name AS DesignName, Cheque.CAmount, Address.CSTNO AS CstNo, ItemDet.HSNCODE,
+                Design.Name AS DesignName, Cheque.CAmount, Address.CSTNO AS CstNo, ItemDet.HSNCODE, ItemDet.ItemCode AS MasterItemCode,
                 Brand.Name AS BrandName, Address.CSTNO AS GstNo, Cheque.QRImage, Cheque.EWAYBILL, Cheque.IRN
             FROM
                 Cheque
@@ -861,9 +812,9 @@ class LiveDocumentPrintService
                 CreditNoteDet.Qty, CreditNoteDet.Rate, CreditNoteDet.TaxAmt,
                 CreditNoteDet.TaxPRate, CreditNoteDet.Amt,
                 CreditNote.RoundOff, CreditNote.SplDiscamt, Address.CSTNO, ItemDet.Rate AS Irate,
-                ((ISNULL(CreditNoteDet.Disc, 0) / CreditNoteDet.Qty) / CreditNoteDet.ORate) * 100 AS DiscPer,
+                ((ISNULL(CreditNoteDet.Disc, 0) / NULLIF(CreditNoteDet.Qty, 0)) / NULLIF(CreditNoteDet.ORate, 0)) * 100 AS DiscPer,
                 CreditNoteDet.ORate,
-                (CASE WHEN (CreditNoteDet.ORate - (CreditNoteDet.ORate * ((ISNULL(CreditNoteDet.Disc, 0) / CreditNoteDet.Qty) / CreditNoteDet.ORate))) = CreditNoteDet.Rate THEN 'EX' ELSE 'INC' END) AS TaxType,
+                (CASE WHEN (CreditNoteDet.ORate - (CreditNoteDet.ORate * ((ISNULL(CreditNoteDet.Disc, 0) / NULLIF(CreditNoteDet.Qty, 0)) / NULLIF(CreditNoteDet.ORate, 0)))) = CreditNoteDet.Rate THEN 'EX' ELSE 'INC' END) AS TaxType,
                 AliasItem.ItemName AS HsnCode, ISNULL(CreditNoteDet.Disc, 0) AS DiscAmt, CreditNoteDet.CrDetID, {$taxCol},
                 CreditNote.GrossAmt, Address.PIN
             FROM
@@ -887,16 +838,21 @@ class LiveDocumentPrintService
         return $this->select($connection, $sql, [$crId]);
     }
 
-    /** ⚠️ assumed `Performa.CMNo = ?` — confirm (see class docblock). TempPer join removed (see class docblock). */
+    /** $cmNo here is actually Performa.CaMoID (see class docblock — CMNo is reused per year). TempPer join removed (see class docblock). */
     private function detailPerforma($connection, string $cmNo): array
     {
+        $taxCol = $this->optionalColumn($connection, 'Tax', 'Tax', 'Name', 'TaxName');
+        $taxJoin = $this->optionalJoin($connection, 'Tax', 'Tax', 'PerformaDet.TaxID = Tax.TaxID');
+
         $sql = "
             SELECT
                 Performa.CMNo, Performa.CMDate, Performa.AddDiscAmt, Performa.RoundDisc, Performa.CartAmt, Performa.DelDate,
                 Accounts_1.AccName,
                 Employee.EmpName AS SiteManName,
                 Employee_1.EmpName AS TailorName,
-                PerformaDet.CaMoDetID, PerformaDet.Quantity, PerformaDet.Rate, PerformaDet.ORate, PerformaDet.TaxID, PerformaDet.TaxAmt, PerformaDet.DiscPct, PerformaDet.DiscAmt, PerformaDet.Amount, PerformaDet.NetTax, PerformaDet.IncTax, PerformaDet.lstChar,
+                PerformaDet.CaMoDetID, PerformaDet.Quantity, PerformaDet.Rate, PerformaDet.ORate, PerformaDet.TaxID, PerformaDet.TaxPrate, PerformaDet.TaxAmt, PerformaDet.DiscPct, PerformaDet.DiscAmt, PerformaDet.Amount, PerformaDet.NetTax, PerformaDet.IncTax, PerformaDet.lstChar,
+                ItemDet.HSNCODE, ItemDet.ItemCode AS MasterItemCode,
+                {$taxCol},
                 Address.Address,
                 AliasItem.ItemName,
                 AliasItem_1.ItemName AS ItemName1,
@@ -912,8 +868,9 @@ class LiveDocumentPrintService
                 LEFT OUTER JOIN Accounts AS Accounts_1 ON Performa.AccountID = Accounts_1.AccountID
                 LEFT OUTER JOIN Address ON Accounts_1.AccountID = Address.AccountID
                 LEFT OUTER JOIN City ON Address.CityID = City.CityID
+                {$taxJoin}
             WHERE
-                Performa.CMNo = ?
+                Performa.CaMoID = ?
             ORDER BY PerformaDet.CaMoDetID ASC
         ";
 
@@ -925,24 +882,24 @@ class LiveDocumentPrintService
     /**
      * [$from, $to] plus one '%search%' binding per placeholder that
      * searchClause() put in the SQL (0, 1, or 2 — must match $col2 usage
-     * exactly the same way searchClause() decided it).
+     * exactly the same way searchClause() decided it), plus docNo binding if present.
      */
-    private function bindings(string $from, string $to, string $search, int $searchPlaceholders): array
+    private function bindings(string $from, string $to, string $search, int $searchPlaceholders, string $docNo = ''): array
     {
-        if ($searchPlaceholders === 0 || trim($search) === '') {
-            return [$from, $to];
+        $binds = [$from, $to];
+
+        if (! ($searchPlaceholders === 0 || trim($search) === '')) {
+            $term = '%'.trim($search).'%';
+            $binds = array_merge($binds, array_fill(0, $searchPlaceholders, $term));
         }
 
-        $term = '%'.trim($search).'%';
+        if (trim($docNo) !== '') {
+            $binds[] = trim($docNo);
+        }
 
-        return array_merge([$from, $to], array_fill(0, $searchPlaceholders, $term));
+        return $binds;
     }
 
-    /**
-     * `AND (col1 LIKE ? [OR col2 LIKE ?])` when $search is non-empty, else ''.
-     * Pass the SAME $search to bindings() with placeholders = (col2 ? 2 : 1)
-     * (or 0 if $search is empty) so the `?` count always matches.
-     */
     private function searchClause(string $col1, ?string $col2, string $search): string
     {
         if (trim($search) === '') {
@@ -952,6 +909,15 @@ class LiveDocumentPrintService
         return $col2
             ? "AND ({$col1} LIKE ? OR {$col2} LIKE ?)"
             : "AND {$col1} LIKE ?";
+    }
+
+    private function docNoClause(string $col, string $docNo): string
+    {
+        if (trim($docNo) === '') {
+            return '';
+        }
+
+        return "AND {$col} = ?";
     }
 
     private function select($connection, string $sql, array $bindings): array

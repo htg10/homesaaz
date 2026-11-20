@@ -11,6 +11,10 @@ use App\Http\Controllers\API\PendingRentController;
 use App\Http\Controllers\API\StudentDetailsController;
 use App\Http\Controllers\API\BedOccupancyController;
 use App\Http\Controllers\API\NewStudentController;
+use App\Http\Controllers\API\PearlPendingRentController;
+use App\Http\Controllers\API\PearlStudentDetailsController;
+use App\Http\Controllers\API\PearlBedOccupancyController;
+use App\Http\Controllers\API\PearlNewStudentController;
 use App\Http\Controllers\API\ItemStockController;
 use App\Http\Controllers\API\DocumentDownloadController;
 use App\Http\Controllers\API\GateEntryController;
@@ -28,6 +32,7 @@ use App\Http\Controllers\API\LocationController;
     Route::middleware('throttle:10,1')->group(function () {
         Route::post('/auth/otp/send', [AuthController::class, 'sendOtp']);
         Route::post('/auth/otp/verify', [AuthController::class, 'verifyOtp']);
+        Route::post('/auth/otp/clear', [AuthController::class, 'clearOtp']);
     });
     Route::post('/auth/forgot-password', [AuthController::class, 'sendResetLinkEmail']);
     Route::post('/auth/reset-password', [AuthController::class, 'reset']);
@@ -105,14 +110,22 @@ use App\Http\Controllers\API\LocationController;
             Route::get('/new-student/datatable', [NewStudentController::class, 'getDataTable']);
         });
 
-        // --------- DOCUMENT DOWNLOAD ---------
-        Route::prefix('documentdownload')->group(function () {
-            Route::get('/locations', [DocumentDownloadController::class, 'getLocations']);
-            Route::get('/doc-types', [DocumentDownloadController::class, 'getDocTypes']);
-            Route::get('/data', [DocumentDownloadController::class, 'getListData']);
-            Route::get('/detail', [DocumentDownloadController::class, 'detail']);
-            Route::get('/pdf', [DocumentDownloadController::class, 'download']);
+        // --------- PEARL STAY (same as HOME STAY above, separate 'pearlstay' DB connection) ---------
+        Route::prefix('pearlstay')->group(function () {
+            Route::get('/pending-rent/datatable', [PearlPendingRentController::class, 'getDataTable']);
+            Route::get('/student-details/datatable', [PearlStudentDetailsController::class, 'getDataTable']);
+            Route::get('/bed-occupancy/datatable', [PearlBedOccupancyController::class, 'getDataTable']);
+            Route::get('/new-student/datatable', [PearlNewStudentController::class, 'getDataTable']);
         });
+
+        // --------- DOCUMENT DOWNLOAD ---------
+        // Route::prefix('documentdownload')->group(function () {
+        //     Route::get('/locations', [DocumentDownloadController::class, 'getLocations']);
+        //     Route::get('/doc-types', [DocumentDownloadController::class, 'getDocTypes']);
+        //     Route::get('/data', [DocumentDownloadController::class, 'getListData']);
+        //     Route::get('/detail', [DocumentDownloadController::class, 'detail']);
+        //     Route::get('/pdf', [DocumentDownloadController::class, 'download']);
+        // });
 
         // --------- FLOOR WISE SALES ---------
         Route::get('/floor-wise-sales', [FloorWiseSalesController::class, 'index']);

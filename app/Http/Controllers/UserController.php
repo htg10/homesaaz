@@ -212,6 +212,7 @@ class UserController extends Controller
 
     public function saveUser(Request $request)
     {
+       // dd($request->all());
         try {
             $userId = $request->input(
                 'ID',
@@ -298,7 +299,7 @@ class UserController extends Controller
                 ) {
 
                     $data = [
-                        config('auth_otp.phone_column') =>
+                        'MobileNo' =>
                             OtpLoginService::normalizePhone((string) $request->input('MobileNo')),
                         'FirstName' =>$request->input('FirstName'),
                         'LastName' =>$request->input('LastName'),

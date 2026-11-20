@@ -1,8 +1,8 @@
 @extends('layouts.app')
-@section('title','Home Stay')
+@section('title','ALFOHOMES')
 @section('content')
 <div class="container mt-4">
-    <h3 class="mb-4">Home Stay</h3>
+    <h3 class="mb-4">ALFOHOMES</h3>
     <div class="row g-4">
         <div class="col-xl-3 col-lg-4 col-md-6 col-12">
             <div class="card dashboard-card shadow-sm">

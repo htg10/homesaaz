@@ -34,6 +34,7 @@ class UserAccessService
     public static function isAdmin($user = null): bool
     {
         $user = $user ?: self::currentUser();
+
         return $user && (int) ($user->user_role ?? 0) === 1;
     }
 
@@ -55,15 +56,17 @@ class UserAccessService
     private static function load($user): array
     {
         $id = self::userId($user);
-        if (!$id) {
-            return ['modules' => [], 'fields' => [], 'locations' => []];
+        if (! $id) {
+            return ['modules' => [], 'fields' => [], 'locations' => [], 'module_locations' => []];
         }
 
         if (isset(self::$loaded[$id])) {
             return self::$loaded[$id];
         }
 
-        $data = ['modules' => [], 'fields' => [], 'locations' => []];
+        // locations: legacy global list (applies to every module).
+        // module_locations: [module => [locationIds]] (new, module-wise).
+        $data = ['modules' => [], 'fields' => [], 'locations' => [], 'module_locations' => []];
 
         try {
             if (Schema::hasTable('user_access_permissions')) {
@@ -75,7 +78,11 @@ class UserAccessService
                     } elseif ($row->perm_type === 'field') {
                         $data['fields'][$row->module][] = $row->perm_key;
                     } elseif ($row->perm_type === 'location') {
-                        $data['locations'][] = (int) $row->perm_key;
+                        if ($row->module === null || $row->module === '' || $row->module === '*') {
+                            $data['locations'][] = (int) $row->perm_key;
+                        } else {
+                            $data['module_locations'][$row->module][] = (int) $row->perm_key;
+                        }
                     }
                 }
             }
@@ -85,6 +92,9 @@ class UserAccessService
 
         $data['modules'] = array_values(array_unique($data['modules']));
         $data['locations'] = array_values(array_unique(array_filter($data['locations'])));
+        foreach ($data['module_locations'] as $mod => $ids) {
+            $data['module_locations'][$mod] = array_values(array_unique(array_filter($ids)));
+        }
 
         return self::$loaded[$id] = $data;
     }
@@ -96,12 +106,13 @@ class UserAccessService
     public static function allowedModules($user = null): array
     {
         $user = $user ?: self::currentUser();
-        if (!$user) {
+        if (! $user) {
             return [];
         }
         if (self::isAdmin($user)) {
             return array_keys(self::modulesConfig());
         }
+
         return self::load($user)['modules'];
     }
 
@@ -119,12 +130,12 @@ class UserAccessService
         $tiles = [];
 
         foreach (self::modulesConfig() as $slug => $module) {
-            if (!in_array($slug, $allowed, true)) {
+            if (! in_array($slug, $allowed, true)) {
                 continue;
             }
 
             $route = null;
-            if (!empty($module['route']) && \Illuminate\Support\Facades\Route::has($module['route'])) {
+            if (! empty($module['route']) && \Illuminate\Support\Facades\Route::has($module['route'])) {
                 $route = route($module['route']);
             }
 
@@ -149,7 +160,7 @@ class UserAccessService
 
         foreach (config('user_access.shared_paths', []) as $shared) {
             $shared = strtolower(trim($shared, '/'));
-            if ($path === $shared || str_starts_with($path, $shared . '/')) {
+            if ($path === $shared || str_starts_with($path, $shared.'/')) {
                 return null;
             }
         }
@@ -157,7 +168,7 @@ class UserAccessService
         foreach (self::modulesConfig() as $slug => $module) {
             foreach ($module['paths'] ?? [] as $prefix) {
                 $prefix = strtolower(trim($prefix, '/'));
-                if ($prefix !== '' && ($path === $prefix || str_starts_with($path, $prefix . '/'))) {
+                if ($prefix !== '' && ($path === $prefix || str_starts_with($path, $prefix.'/'))) {
                     return $slug;
                 }
             }
@@ -173,12 +184,13 @@ class UserAccessService
     public static function canField(string $module, string $field, $user = null): bool
     {
         $user = $user ?: self::currentUser();
-        if (!$user) {
+        if (! $user) {
             return false;
         }
         if (self::isAdmin($user)) {
             return true;
         }
+
         return in_array($field, self::load($user)['fields'][$module] ?? [], true);
     }
 
@@ -189,6 +201,7 @@ class UserAccessService
         foreach (array_keys(self::moduleFields($module)) as $key) {
             $map[$key] = self::canField($module, $key, $user);
         }
+
         return $map;
     }
 
@@ -226,21 +239,57 @@ class UserAccessService
     }
 
     /** null = all locations (admin), otherwise array of LocationIDs. */
-    public static function allowedLocationIds($user = null): ?array
+    /**
+     * Module of the current request (e.g. "item-stock" for /itemstock).
+     * null when the request is not inside a module (dashboard, shared paths).
+     */
+    public static function currentModule(): ?string
+    {
+        try {
+            return self::moduleForPath(request()->path());
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
+     * Locations the user may see. Module-wise: inside a module only the locations
+     * ticked for THAT module (plus legacy global ones) are returned.
+     * null = all locations (admin).
+     */
+    public static function allowedLocationIds($user = null, ?string $module = null): ?array
     {
         $user = $user ?: self::currentUser();
-        if (!$user) {
+        if (! $user) {
             return [];
         }
         if (self::isAdmin($user)) {
             return null;
         }
-        return self::load($user)['locations'];
+
+        $data = self::load($user);
+        $module = $module ?? self::currentModule();
+
+        if ($module === null) {
+            // Outside a module: every location the user has in any module.
+            $ids = $data['locations'];
+            foreach ($data['module_locations'] as $list) {
+                $ids = array_merge($ids, $list);
+            }
+
+            return array_values(array_unique($ids));
+        }
+
+        return array_values(array_unique(array_merge(
+            $data['module_locations'][$module] ?? [],
+            $data['locations']
+        )));
     }
 
     public static function canLocation($locationId, $user = null): bool
     {
         $ids = self::allowedLocationIds($user);
+
         return $ids === null || in_array((int) $locationId, $ids, true);
     }
 
@@ -254,6 +303,7 @@ class UserAccessService
         if ($ids === null || in_array($preferred, $ids, true)) {
             return $preferred;
         }
+
         return (int) ($ids[0] ?? 0);
     }
 
@@ -271,6 +321,7 @@ class UserAccessService
                 $codes[] = strtoupper($loc['code']);
             }
         }
+
         return array_values(array_unique($codes));
     }
 
@@ -291,6 +342,7 @@ class UserAccessService
         }
 
         $base = trim(explode('-', $value)[0]);
+
         return in_array($value, $codes, true) || in_array($base, $codes, true);
     }
 
@@ -323,6 +375,7 @@ class UserAccessService
             'modules' => $data['modules'],
             'fields' => (object) $data['fields'],
             'locations' => $data['locations'],
+            'module_locations' => (object) $data['module_locations'],
         ];
     }
 
@@ -339,7 +392,7 @@ class UserAccessService
             $modules[] = [
                 'slug' => $slug,
                 'label' => $module['label'],
-                'image' => !empty($module['image']) ? asset('assets/images/dashboard/' . $module['image']) : null,
+                'image' => ! empty($module['image']) ? asset('assets/images/dashboard/'.$module['image']) : null,
                 'fields' => $fields,
             ];
         }
@@ -359,12 +412,12 @@ class UserAccessService
      */
     public static function saveForUser($userId, Request $request): void
     {
-        if (!$userId || !Schema::hasTable('user_access_permissions')) {
+        if (! $userId || ! Schema::hasTable('user_access_permissions')) {
             return;
         }
 
         // Only touch permissions when the form actually sent the access section.
-        if (!$request->has('access_submitted')) {
+        if (! $request->has('access_submitted')) {
             return;
         }
 
@@ -389,10 +442,15 @@ class UserAccessService
             }
         }
 
-        foreach ((array) $request->input('access_locations', []) as $locationId) {
-            $locationId = (int) $locationId;
-            if (in_array($locationId, $validLocationIds, true)) {
-                $rows[] = ['user_id' => $userId, 'perm_type' => 'location', 'module' => '*', 'perm_key' => (string) $locationId];
+        // Location access is per module: access_module_locations[module][] = locationId.
+        // Only ticked modules get locations; a module without locations shows no data.
+        foreach ($modules as $module) {
+            $picked = (array) $request->input("access_module_locations.$module", []);
+            foreach ($picked as $locationId) {
+                $locationId = (int) $locationId;
+                if (in_array($locationId, $validLocationIds, true)) {
+                    $rows[] = ['user_id' => $userId, 'perm_type' => 'location', 'module' => $module, 'perm_key' => (string) $locationId];
+                }
             }
         }
 
