@@ -20,6 +20,12 @@ class Location extends Model
         'Color',
         'GST',
         'QRCODE',
+        // Bank details printed on this location's Invoice / Quotation / Performa / Receipt PDFs.
+        'BankName',
+        'BankAccNo',
+        'BankIFSC',
+        'BankBranch',
+        'BankHolder',
     ];
 
     // GST is a GSTIN string, e.g. 06AAFCV0519D1ZQ.

@@ -79,6 +79,8 @@ return [
             'state' => 'DELHI',
             'doc_initial' => 'LJP',
             'background' => 'images/letterheads/ljp_full.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 130, 15.5, 11],
             'page' => [210, 297],
             'items' => [
                 'top' => 91.0, 'bottom' => 240.0, 'row_h' => 6.0,
@@ -89,11 +91,19 @@ return [
                     ['desc', 'Description', 57.1, 98.5, 'left'],
                     ['gst', 'GST%', 98.5, 114.3, 'center'],
                     ['qty', 'Quantity', 114.3, 135.6, 'center'],
-                    ['unit', 'Unit', 135.6, 152.9, 'center'],
-                    ['rate', 'Rate', 152.9, 178.7, 'right'],
-                    ['amount', 'Amount', 178.7, 197.5, 'right'],
+                    ['unit', 'Unit', 135.6, 144.6, 'center'],
+                    ['rate', 'Rate', 144.6, 164.7, 'right'],
+                    ['ext', '', 164.7, 182.7, 'right'],
+                    ['amount', 'Amount', 182.7, 197.5, 'right'],
                 ],
             ],
+            // Reference-bill layout: "@ rate / = qty x rate / net", "Less Disc x %"
+            // carrying the discount and the net, plus "Your Saving" and the quantity total.
+            'rate_ext' => true,
+            // Item Code values are not printed; the artwork's printed label stays.
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [7.6, 44.0, 94, 36],
             'invoice' => [119.4, 44.0, 86, 36],
             'invoice_pkt_sales' => true,
@@ -102,6 +112,11 @@ return [
             // above "E. & O.E." / "Customer's Signature", so the block needed to clear well above it.
             'totals' => [122, 161.0, 74],
             'gst_box' => [7.6, 172.0],
+            // Bank strip: [x mm, y mm, width mm, font pt] — sits in the clear band
+            // between the amount-in-words line and this artwork's printed footer.
+            'bank_box' => [8.0, 229.5, 190.0, 5.6],
+            // Payment QR from the Location row's QRCODE column: [x mm, y mm, size mm].
+            // Drop this key to print the bank strip without a QR on this sheet.
         ],
 
         'rjc' => [
@@ -109,6 +124,8 @@ return [
             'state' => 'DELHI',
             'doc_initial' => 'RJC',
             'background' => 'images/letterheads/rjc_full.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1967, 11, 7.0, 11],
             'page' => [210, 297],
             'items' => [
                 'top' => 88.6, 'bottom' => 248.5, 'row_h' => 6.2,
@@ -119,12 +136,20 @@ return [
                     ['desc', 'Description', 61.7, 101.3, 'left'],
                     ['gst', 'GST%', 101.3, 116.6, 'center'],
                     ['qty', 'Quantity', 116.6, 136.9, 'center'],
-                    ['unit', 'Unit', 136.9, 155.7, 'center'],
-                    ['rate', 'Rate', 155.7, 178.3, 'right'],
+                    ['unit', 'Unit', 136.9, 146.7, 'center'],
+                    ['rate', 'Rate', 146.7, 164.4, 'right'],
                     // Right edge kept inside the printed table border (about 194mm), so amounts do not spill out.
-                    ['amount', 'Amount', 178.3, 193.4, 'right'],
+                    ['ext', '', 164.4, 180.3, 'right'],
+                    ['amount', 'Amount', 180.3, 193.4, 'right'],
                 ],
             ],
+            // Reference-bill layout: "@ rate / = qty x rate / net", "Less Disc x %"
+            // carrying the discount and the net, plus "Your Saving" and the quantity total.
+            'rate_ext' => true,
+            // Item Code values are not printed; the artwork's printed label stays.
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [10.2, 44.5, 96, 33],
             'invoice' => [121.9, 44.5, 81, 33],
             'invoice_pkt_sales' => true,
@@ -139,10 +164,19 @@ return [
             // No. 65575, NARESH INTER NATIONAL). Fixed by giving it its own position, same Y as
             // totals (like 'hsd'/'hsd_cm' below) but far enough left that it never reaches the
             // totals table's left edge at X=136. Moved from X=8 to X=4, then to X=2 on request,
-            // to sit as close to the page's left margin as the other boxes on this page (party
-            // block starts at X=10.2) allow; box now ends at X<=84, still a 50mm+ clearance
-            // before totals.
-            'gst_box' => [2.0, 222.0],
+            // to sit as close to the page's left margin as possible.
+            // X=2 turned out to be too far: rjc_full.jpg's pre-printed red frame runs from
+            // X=5.84 to X=204.03, so "GST DETAILS", the Rate header and the rate rows were
+            // printing on top of / outside that frame (measured at 2.33mm on Invoice
+            // No. 65575). X=7.0 keeps the block inside the frame with ~1.2mm clearance, still
+            // left of the party block (X=10.2), and the widest layout (CGST+SGST, 96mm) ends
+            // at X<=103 — far clear of the totals table at X=136.
+            'gst_box' => [7.0, 222.0],
+            // Bank strip: [x mm, y mm, width mm, font pt] — sits in the clear band
+            // between the amount-in-words line and this artwork's printed footer.
+            'bank_box' => [7.0, 238.5, 190.0, 5.6],
+            // Payment QR from the Location row's QRCODE column: [x mm, y mm, size mm].
+            // Drop this key to print the bank strip without a QR on this sheet.
         ],
 
         'ls' => [
@@ -150,6 +184,8 @@ return [
             'state' => 'DELHI',
             'doc_initial' => 'LS',
             'background' => 'images/letterheads/ls_full.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 52, 7.5, 11],
             'page' => [210, 297],
             'items' => [
                 'top' => 88.0, 'bottom' => 256.0, 'row_h' => 6.2,
@@ -158,11 +194,19 @@ return [
                     ['item_code', 'Item Code', 19.6, 44.4, 'left'],
                     ['desc', 'Description', 44.4, 97.7, 'left'],
                     ['qty', 'Quantity', 97.7, 121.3, 'center'],
-                    ['unit', 'Unit', 121.3, 140.4, 'center'],
-                    ['rate', 'Rate', 140.4, 169.1, 'right'],
-                    ['amount', 'Amount', 169.1, 202.0, 'right'],
+                    ['unit', 'Unit', 121.3, 131.4, 'center'],
+                    ['rate', 'Rate', 131.4, 158.2, 'right'],
+                    ['ext', '', 158.2, 182.2, 'right'],
+                    ['amount', 'Amount', 182.2, 202.0, 'right'],
                 ],
             ],
+            // Reference-bill layout: "@ rate / = qty x rate / net", "Less Disc x %"
+            // carrying the discount and the net, plus "Your Saving" and the quantity total.
+            'rate_ext' => true,
+            // Item Code values are not printed; the artwork's printed label stays.
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [6.3, 44.5, 100, 33],
             'header_values' => [
                 ['key' => 'CMNo', 'x' => 142.2, 'y' => 44.6],
@@ -173,6 +217,11 @@ return [
             ],
             'totals' => [135, 226, 68],
             'gst_box' => [6.3, 226.0],
+            // Bank strip: [x mm, y mm, width mm, font pt] — sits in the clear band
+            // between the amount-in-words line and this artwork's printed footer.
+            'bank_box' => [8.0, 246.0, 190.0, 5.6],
+            // Payment QR from the Location row's QRCODE column: [x mm, y mm, size mm].
+            // Drop this key to print the bank strip without a QR on this sheet.
         ],
 
         // HOMESAAZ DECORATORS invoice, A4 (artwork: hsd_inv_full.jpg, from the Retail Invoice PDF page 2)
@@ -180,6 +229,8 @@ return [
             'name' => 'HomeSaaz Decorators',
             'doc_initial' => 'HSD',
             'background' => 'images/letterheads/hsd_inv_full.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 150, 4.0, 11],
             'page' => [210, 297],
             'items' => [
                 'top' => 69.0, 'bottom' => 230.0, 'row_h' => 6.0,
@@ -189,12 +240,25 @@ return [
                     ['hsn', 'HSN Code', 39.3, 67.3, 'center'],
                     ['desc', 'Description', 67.3, 98.4, 'left'],
                     ['gst', 'GST%', 98.4, 122.7, 'center'],
-                    ['qty', 'Quantity', 122.7, 141.2, 'center'],
-                    ['unit', 'Unit', 141.2, 159.8, 'center'],
-                    ['rate', 'Rate', 159.8, 181.7, 'right'],
-                    ['amount', 'Amount', 181.7, 202.0, 'right'],
+                    ['qty', 'Quantity', 122.7, 137.0, 'center'],
+                    ['unit', 'Unit', 137.0, 151.0, 'center'],
+                    // Reference-bill layout: "@ <rate>", then "= <qty x rate>", then the net
+                    // in Amount. The Rate/Amount span is split three ways instead of two, so
+                    // all three sit inside the artwork's printed Rate / Amount area.
+                    ['rate', 'Rate', 151.0, 169.5, 'right'],
+                    ['ext', '', 169.5, 186.5, 'right'],
+                    ['amount', 'Amount', 186.5, 202.0, 'right'],
                 ],
             ],
+            // Reference-bill number layout: "@ rate / = qty x rate / net" in the item rows,
+            // "Less Disc x %" carrying the discount and the net, plus "Your Saving" and the
+            // quantity total near the totals.
+            'rate_ext' => true,
+            // Item Code values are not printed. The COLUMN stays, because the artwork has the
+            // "Item Code" label pre-printed — only the values are left blank, like the reference.
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             // Party block is tight: 16mm space above the items header band (~57mm), so use the smaller line spacing.
             'party_compact' => true,
             // No "To" label here: frees one line so name + 2 address lines + city + phone fit above the table header.
@@ -202,9 +266,14 @@ return [
             // Sales man under No./Date on invoice, quotation, performa (PKT No. shows "-" where the document has no book slip).
             'invoice_pkt_sales' => true,
             'party' => [6.0, 40.0, 128.0, 16.0],
-            'invoice' => [135.0, 41.0, 60.0, 14.0],
+            'invoice' => [135.0, 41.0, 70.0, 14.0],
             'totals' => [128.0, 206.0, 74],
             'gst_box' => [8.0, 206.0],
+            // Bank strip: [x mm, y mm, width mm, font pt] — sits in the clear band
+            // between the amount-in-words line and this artwork's printed footer.
+            'bank_box' => [8.0, 222.0, 190.0, 5.4],
+            // Payment QR from the Location row's QRCODE column: [x mm, y mm, size mm].
+            // Drop this key to print the bank strip without a QR on this sheet.
         ],
 
         // HOMESAAZ DECORATORS cash memo / retail invoice, A4 (artwork: hsd_cm_full.jpg, PDF page 1)
@@ -212,6 +281,8 @@ return [
             'name' => 'HomeSaaz Decorators cash memo (A4)',
             'doc_initial' => 'HSD',
             'background' => 'images/letterheads/hsd_cm_full.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 32, 57.0, 11],
             'page' => [210, 297],
             'items' => [
                 'top' => 110.0, 'bottom' => 200.0, 'row_h' => 6.0,
@@ -221,18 +292,31 @@ return [
                     ['desc', 'Description', 47.7, 87.8, 'left'],
                     ['gst', 'GST%', 87.8, 114.6, 'center'],
                     ['qty', 'Quantity', 114.6, 131.8, 'center'],
-                    ['unit', 'Unit', 131.8, 152.5, 'center'],
-                    ['rate', 'Rate', 152.5, 179.3, 'right'],
-                    ['amount', 'Amount', 179.3, 202.0, 'right'],
+                    ['unit', 'Unit', 131.8, 143.5, 'center'],
+                    ['rate', 'Rate', 143.5, 165.7, 'right'],
+                    ['ext', '', 165.7, 185.6, 'right'],
+                    ['amount', 'Amount', 185.6, 202.0, 'right'],
                 ],
             ],
             'compact' => true,
+            // Reference-bill layout: "@ rate / = qty x rate / net", "Less Disc x %"
+            // carrying the discount and the net, plus "Your Saving" and the quantity total.
+            'rate_ext' => true,
+            // Item Code values are not printed; the artwork's printed label stays.
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [6.0, 96.0, 120.0, 12.0],
-            'invoice' => [140.0, 96.0, 60.0, 12.0],
+            'invoice' => [140.0, 96.0, 69.0, 12.0],
             // Shows "PKT No." (book slip) and "Sales" (salesman) under No./Date.
             'invoice_pkt_sales' => true,
             'totals' => [128.0, 176.0, 72],
             'gst_box' => [8.0, 176.0],
+            // Bank strip: [x mm, y mm, width mm, font pt] — sits in the clear band
+            // between the amount-in-words line and this artwork's printed footer.
+            'bank_box' => [8.0, 201.0, 190.0, 5.6],
+            // Payment QR from the Location row's QRCODE column: [x mm, y mm, size mm].
+            // Drop this key to print the bank strip without a QR on this sheet.
         ],
 
         // HOME SAAZ ( FBD ) — real Faridabad artwork (Crown Interiorz Mall, Sector 35,
@@ -245,6 +329,8 @@ return [
             'state' => 'HARYANA',
             'doc_initial' => 'FBD',
             'background' => 'images/letterheads/fbd_full.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 150, 5.0, 11],
             'page' => [210, 297],
             'items' => [
                 'top' => 82.0, 'bottom' => 234.0, 'row_h' => 6.0,
@@ -255,16 +341,29 @@ return [
                     ['desc', 'Description', 58.4, 92.0, 'left'],
                     ['gst', 'GST%', 92.0, 110.5, 'center'],
                     ['qty', 'Quantity', 110.5, 132.9, 'center'],
-                    ['unit', 'Unit', 132.9, 152.7, 'center'],
-                    ['rate', 'Rate', 152.7, 176.2, 'right'],
-                    ['amount', 'Amount', 176.2, 202.0, 'right'],
+                    ['unit', 'Unit', 132.9, 143.7, 'center'],
+                    ['rate', 'Rate', 143.7, 165.9, 'right'],
+                    ['ext', '', 165.9, 185.7, 'right'],
+                    ['amount', 'Amount', 185.7, 202.0, 'right'],
                 ],
             ],
+            // Reference-bill layout: "@ rate / = qty x rate / net", "Less Disc x %"
+            // carrying the discount and the net, plus "Your Saving" and the quantity total.
+            'rate_ext' => true,
+            // Item Code values are not printed; the artwork's printed label stays.
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [8.0, 45.0, 112.0, 27.0],
             'invoice' => [128.0, 45.0, 71.0, 27.0],
             'invoice_pkt_sales' => true,
             'totals' => [128.0, 210.0, 71],
             'gst_box' => [8.0, 210.0],
+            // Bank strip: [x mm, y mm, width mm, font pt] — sits in the clear band
+            // between the amount-in-words line and this artwork's printed footer.
+            'bank_box' => [8.0, 228.0, 190.0, 5.6],
+            // Payment QR from the Location row's QRCODE column: [x mm, y mm, size mm].
+            // Drop this key to print the bank strip without a QR on this sheet.
         ],
 
         // HOMESAAZ NOIDA (GIP Mall, Sector 38A, GSTIN 09ACHFM3646B1ZB). This is the artwork
@@ -275,6 +374,8 @@ return [
             'state' => 'UTTAR PRADESH',
             'doc_initial' => 'NOIDA',
             'background' => 'images/letterheads/noida_full.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 150, 5.0, 11],
             'page' => [210, 297],
             'items' => [
                 'top' => 90.0, 'bottom' => 235.0, 'row_h' => 6.0,
@@ -285,16 +386,29 @@ return [
                     ['desc', 'Description', 67.3, 98.4, 'left'],
                     ['gst', 'GST%', 98.4, 122.7, 'center'],
                     ['qty', 'Quantity', 122.7, 141.2, 'center'],
-                    ['unit', 'Unit', 141.2, 159.8, 'center'],
-                    ['rate', 'Rate', 159.8, 181.7, 'right'],
-                    ['amount', 'Amount', 181.7, 202.0, 'right'],
+                    ['unit', 'Unit', 141.2, 150.8, 'center'],
+                    ['rate', 'Rate', 150.8, 170.3, 'right'],
+                    ['ext', '', 170.3, 187.7, 'right'],
+                    ['amount', 'Amount', 187.7, 202.0, 'right'],
                 ],
             ],
+            // Reference-bill layout: "@ rate / = qty x rate / net", "Less Disc x %"
+            // carrying the discount and the net, plus "Your Saving" and the quantity total.
+            'rate_ext' => true,
+            // Item Code values are not printed; the artwork's printed label stays.
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [8.0, 44.0, 115.0, 34.0],
-            'invoice' => [130.0, 44.0, 70.0, 34.0],
+            'invoice' => [130.0, 44.0, 76.0, 34.0],
             'invoice_pkt_sales' => true,
             'totals' => [132.0, 213.0, 70],
-            'gst_box' => [8.0, 213.0],
+            'gst_box' => [8.0, 208.0],
+            // Bank strip: [x mm, y mm, width mm, font pt] — sits in the clear band
+            // between the amount-in-words line and this artwork's printed footer.
+            'bank_box' => [8.0, 226.0, 190.0, 5.4],
+            // Payment QR from the Location row's QRCODE column: [x mm, y mm, size mm].
+            // Drop this key to print the bank strip without a QR on this sheet.
         ],
 
         // HomeSaaz Enterprises (shared letterhead for Kirti Nagar + Mansarovar Garden).
@@ -309,6 +423,8 @@ return [
             // GST='07AAPFH8184H1ZT' (same GSTIN as this template's artwork) -> DocInitial='HS-RGN'.
             'doc_initial' => 'HS-RGN',
             'background' => 'images/letterheads/hse_full.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 150, 5.0, 11],
             'page' => [210, 297],
             'items' => [
                 'top' => 86.0, 'bottom' => 225.0, 'row_h' => 6.0,
@@ -319,16 +435,29 @@ return [
                     ['desc', 'Description', 58.0, 100.0, 'left'],
                     ['gst', 'GST%', 100.0, 113.0, 'center'],
                     ['qty', 'Quantity', 113.0, 134.0, 'center'],
-                    ['unit', 'Unit', 134.0, 154.0, 'center'],
-                    ['rate', 'Rate', 154.0, 180.0, 'right'],
-                    ['amount', 'Amount', 180.0, 199.0, 'right'],
+                    ['unit', 'Unit', 134.0, 145.0, 'center'],
+                    ['rate', 'Rate', 145.0, 165.5, 'right'],
+                    ['ext', '', 165.5, 183.9, 'right'],
+                    ['amount', 'Amount', 183.9, 199.0, 'right'],
                 ],
             ],
+            // Reference-bill layout: "@ rate / = qty x rate / net", "Less Disc x %"
+            // carrying the discount and the net, plus "Your Saving" and the quantity total.
+            'rate_ext' => true,
+            // Item Code values are not printed; the artwork's printed label stays.
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [8.0, 40.0, 112.0, 34.0],
-            'invoice' => [128.0, 40.0, 71.0, 34.0],
+            'invoice' => [128.0, 40.0, 78.0, 34.0],
             'invoice_pkt_sales' => true,
             'totals' => [128.0, 218.0, 71],
-            'gst_box' => [8.0, 218.0],
+            'gst_box' => [8.0, 213.0],
+            // Bank strip: [x mm, y mm, width mm, font pt] — sits in the clear band
+            // between the amount-in-words line and this artwork's printed footer.
+            'bank_box' => [8.0, 231.0, 190.0, 5.4],
+            // Payment QR from the Location row's QRCODE column: [x mm, y mm, size mm].
+            // Drop this key to print the bank strip without a QR on this sheet.
         ],
 
         // 37 Avenue: landscape sheet (A5) carries the table
@@ -336,6 +465,8 @@ return [
             'name' => '37 Avenue',
             'doc_initial' => 'AV',
             'background' => 'images/letterheads/av_full.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 62, 4.0, 11],
             'page' => [297, 198],
             'items' => [
                 // Moved from 64.0 to 70.0: a long real customer address (3-line party block
@@ -347,9 +478,10 @@ return [
                     ['desc', 'Description', 50.0, 135.0, 'left'],
                     ['gst', 'GST%', 135.0, 152.0, 'center'],
                     ['qty', 'Quantity', 152.0, 172.0, 'center'],
-                    ['unit', 'Unit', 172.0, 188.0, 'center'],
-                    ['rate', 'Rate', 188.0, 212.0, 'right'],
-                    ['amount', 'Amount', 212.0, 240.0, 'right'],
+                    ['unit', 'Unit', 172.0, 181.0, 'center'],
+                    ['rate', 'Rate', 181.0, 203.4, 'right'],
+                    ['ext', '', 203.4, 223.5, 'right'],
+                    ['amount', 'Amount', 223.5, 240.0, 'right'],
                 ],
             ],
             'compact' => true,
@@ -360,6 +492,13 @@ return [
             // 3 lines (name+address+city) at ~2.68mm/line from y=56 reach ~64mm with zero
             // margin. items.top moved to 70 below to give real clearance.
             'party_fields' => ['name', 'address', 'city'],
+            // Reference-bill layout: "@ rate / = qty x rate / net", "Less Disc x %"
+            // carrying the discount and the net, plus "Your Saving" and the quantity total.
+            'rate_ext' => true,
+            // Item Code values are not printed; the artwork's printed label stays.
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [8.0, 56.0, 110, 22],
             // No./Date/PKT/Sales box, added on request (previously removed for this sheet).
             // Placed top-right, well clear of the party box (x 8-118, y 56-78) and above the
@@ -368,6 +507,11 @@ return [
             'invoice_pkt_sales' => true,
             'totals' => [170, 150.0, 68],
             'gst_box' => [8.0, 150.0],
+            // Bank strip: [x mm, y mm, width mm, font pt] — sits in the clear band
+            // between the amount-in-words line and this artwork's printed footer.
+            'bank_box' => [8.0, 184.5, 275.0, 5.6],
+            // Payment QR from the Location row's QRCODE column: [x mm, y mm, size mm].
+            // Drop this key to print the bank strip without a QR on this sheet.
         ],
     ],
 
@@ -378,6 +522,8 @@ return [
             'state' => 'DELHI',
             'doc_initial' => 'LJP',
             'background' => 'images/letterheads/ljp_slip.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 27, 3.5, 8.5],
             'page' => [207.4, 137.1],
             'items' => [
                 'top' => 28.9, 'bottom' => 82.0, 'row_h' => 5.5,
@@ -393,8 +539,15 @@ return [
                 ],
             ],
             'compact' => true,
+            // Item Code is not printed on any document (it used to be prefixed to the
+            // description on the slips, which have no Item Code column).
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [24.0, 8.4, 72.0, 12.2],
-            'invoice' => [98.0, 8.4, 30.0, 12.2],
+            // Clear artwork here is only x 98-123.2 (logo starts) and y 8.4-19
+            // ("A Unit of Anil Brothers..." line), so the box is sized to that.
+            'invoice' => [98.0, 8.4, 24.8, 10.3],
             'totals' => [122, 86.0, 52],
             'gst_box' => [4.0, 74.0],
         ],
@@ -404,6 +557,8 @@ return [
             'state' => 'DELHI',
             'doc_initial' => 'RJC',
             'background' => 'images/letterheads/rjc_slip.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1967, 56, 3.0, 8.5],
             'page' => [209.9, 140.2],
             'items' => [
                 'top' => 44.0, 'bottom' => 82.0, 'row_h' => 5.5,
@@ -418,6 +573,11 @@ return [
                 ],
             ],
             'compact' => true,
+            // Item Code is not printed on any document (it used to be prefixed to the
+            // description on the slips, which have no Item Code column).
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [6.7, 35.0, 100, 9.0],
             'party_fields' => ['name', 'address', 'city'],
             'totals' => [116, 86.0, 62],
@@ -429,6 +589,8 @@ return [
             'state' => 'DELHI',
             'doc_initial' => 'LS',
             'background' => 'images/letterheads/ls_slip.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 100, 4.0, 8.5],
             'page' => [209.9, 140.2],
             'items' => [
                 'top' => 47.5, 'bottom' => 96.0, 'row_h' => 5.5,
@@ -444,6 +606,11 @@ return [
                 ],
             ],
             'compact' => true,
+            // Item Code is not printed on any document (it used to be prefixed to the
+            // description on the slips, which have no Item Code column).
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [6.7, 31.5, 100, 14.5],
             'invoice' => [111.0, 31.5, 60, 14.5],
             'totals' => [127, 100.0, 56],
@@ -454,6 +621,8 @@ return [
             'name' => 'HomeSaaz Decorators slip',
             'doc_initial' => 'HSD',
             'background' => 'images/letterheads/hsd_slip.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 33, 3.5, 8.5],
             'page' => [209.9, 140.2],
             'items' => [
                 'top' => 42.0, 'bottom' => 82.0, 'row_h' => 5.5,
@@ -469,6 +638,11 @@ return [
                 ],
             ],
             'compact' => true,
+            // Item Code is not printed on any document (it used to be prefixed to the
+            // description on the slips, which have no Item Code column).
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [6.7, 33.5, 101.6, 8.0],
             'party_fields' => ['name', 'city'],
             // CM No. and Date box (top-right of the slip). Adjust x/y in mm if the print is off.
@@ -491,6 +665,8 @@ return [
             'state' => 'HARYANA',
             'doc_initial' => 'FBD',
             'background' => 'images/letterheads/fbd_slip.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 27, 3.5, 8.5],
             'page' => [210, 153.0],
             'items' => [
                 'top' => 32.0, 'bottom' => 95.0, 'row_h' => 5.5,
@@ -506,6 +682,11 @@ return [
                 ],
             ],
             'compact' => true,
+            // Item Code is not printed on any document (it used to be prefixed to the
+            // description on the slips, which have no Item Code column).
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [4.0, 20.0, 60.0, 4.0],
             'party_fields' => [],
             'invoice_pkt_sales' => false,
@@ -521,6 +702,8 @@ return [
             'state' => 'UTTAR PRADESH',
             'doc_initial' => 'NOIDA',
             'background' => 'images/letterheads/noida_slip.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 27, 3.5, 8.5],
             'page' => [210, 140.2],
             'items' => [
                 'top' => 29.0, 'bottom' => 78.0, 'row_h' => 5.5,
@@ -536,6 +719,11 @@ return [
                 ],
             ],
             'compact' => true,
+            // Item Code is not printed on any document (it used to be prefixed to the
+            // description on the slips, which have no Item Code column).
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [4.0, 20.0, 60.0, 4.0],
             'party_fields' => [],
             'invoice_pkt_sales' => false,
@@ -547,6 +735,8 @@ return [
             'name' => '37 Avenue slip',
             'doc_initial' => 'AV',
             'background' => 'images/letterheads/av_slip.jpg',
+            // "Since <year>" mark: [year, x mm, y mm, font pt]
+            'since' => [1988, 90, 11.5, 8.5],
             'page' => [210, 140.2],
             'items' => [
                 // Moved from 42.0 to 47.0: with name+address+city now printed (3 lines, ~8mm in
@@ -565,6 +755,11 @@ return [
                 ],
             ],
             'compact' => true,
+            // Item Code is not printed on any document (it used to be prefixed to the
+            // description on the slips, which have no Item Code column).
+            'show_item_code' => false,
+            // PKT No. removed from the document details box.
+            'show_pkt_no' => false,
             'party' => [3.0, 37.5, 110, 11],
             // Was ['name'] only (address/city never printed) — now shows all three; item table
             // 'top' moved down (see above) so this no longer overlaps row 1.

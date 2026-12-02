@@ -119,13 +119,16 @@ use App\Http\Controllers\API\LocationController;
         });
 
         // --------- DOCUMENT DOWNLOAD ---------
-        // Route::prefix('documentdownload')->group(function () {
-        //     Route::get('/locations', [DocumentDownloadController::class, 'getLocations']);
-        //     Route::get('/doc-types', [DocumentDownloadController::class, 'getDocTypes']);
-        //     Route::get('/data', [DocumentDownloadController::class, 'getListData']);
-        //     Route::get('/detail', [DocumentDownloadController::class, 'detail']);
-        //     Route::get('/pdf', [DocumentDownloadController::class, 'download']);
-        // });
+        Route::prefix('documentdownload')->group(function () {
+            Route::get('/locations', [DocumentDownloadController::class, 'getLocations']);
+            Route::get('/doc-types', [DocumentDownloadController::class, 'getDocTypes']);
+            Route::get('/data', [DocumentDownloadController::class, 'getListData']);
+            Route::get('/detail', [DocumentDownloadController::class, 'detail']);
+            // The app's PDF is built by the SAME code as the web's, so both print
+            // the same document — including the location's bank details, which the
+            // API controller's own renderer never passed to the template.
+            Route::get('/pdf', [\App\Http\Controllers\DocumentDownloadController::class, 'downloadPdf']);
+        });
 
         // --------- FLOOR WISE SALES ---------
         Route::get('/floor-wise-sales', [FloorWiseSalesController::class, 'index']);

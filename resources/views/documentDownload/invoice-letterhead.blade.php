@@ -92,6 +92,18 @@
             font-size: 7pt;
         }
 
+        /* Document-details box on the slips: ~25mm wide and ~10mm tall of clear artwork
+           above the pre-printed item header. Everything inside, labels included, follows
+           this size — .lbl's own 7pt would otherwise blow the box open. */
+        .box.narrow {
+            font-size: 5pt;
+            line-height: 0.95;
+        }
+
+        .box.narrow .lbl {
+            font-size: 5pt;
+        }
+
         .tot {
             position: absolute;
             width: 100%;
@@ -847,9 +859,29 @@
         $partyAddr = !empty($header['Address']) ? $header['Address'] : $header['TCustAdd'] ?? '';
         $cityLine = trim(($header['CityName'] ?? '') . ' ' . ($header['State'] ?? '') . ' ' . ($header['PIN'] ?? ''));
 
-        // Salesman name and PKT No. (book slip number of the first line that has one).
-        // Cash memo returns EmpName (SalManID); invoice / quotation / performa return SiteManName (SiteManID).
-        $salesMan = trim((string) ($header['EmpName'] ?? ($header['SiteManName'] ?? '')));
+        // Salesman code + name (S.M. Code): SalManID is the salesman's own raw code. The name
+        // against it comes back under EmpName for Cash Memo / Book Receipt, but under
+        // SiteManName for Invoice / Credit Card Invoice (an old, pre-existing SQL alias that
+        // was never actually the site manager there — it's the salesman via SalManID either
+        // way). Quotation and Performa never had a separate salesman field at all, so both
+        // stay blank there rather than show the site manager twice.
+        $salesCode = trim((string) ($header['SalManID'] ?? ''));
+        $salesMan = in_array($docTypeLabel, ['INVOICE', 'CREDIT CARD INVOICE'], true)
+            ? trim((string) ($header['SiteManName'] ?? ''))
+            : trim((string) ($header['EmpName'] ?? ''));
+        // Manager name: always a genuinely separate field from the salesman, sourced from
+        // SiteManID — via the new ManagerName join (Cash Memo / Invoice / Credit Card Invoice),
+        // or SiteManName itself where that was already the only person field on the document
+        // (Quotation / Performa). Blank where the underlying table has neither (Receipt / Debit
+        // Note / Credit Note / Book Receipt).
+        // Manager: only Quotation and Performa carry the manager under the old SiteManName
+        // alias (they join Employee on their own SiteManID). Everywhere else SiteManName is
+        // the SALESMAN (joined on SalManID), so a blanket "ManagerName ?? SiteManName" printed
+        // the salesman's name again under "Manager" whenever a document had no site manager
+        // set. Scope the fallback by document type so that can't happen.
+        $managerName = in_array($docTypeLabel, ['QUOTATION', 'PERFORMA'], true)
+            ? trim((string) ($header['SiteManName'] ?? ''))
+            : trim((string) ($header['ManagerName'] ?? ''));
         $pktNo = null;
         foreach ($items as $r) {
             $bs = trim((string) ($r['BookSlipNum'] ?? ''));
@@ -858,6 +890,34 @@
                 break;
             }
         }
+        // PKT No. now only ever prints on Cash Memo, Credit Note and Credit Card Invoice.
+        $showPktNo = in_array($docTypeLabel, ['CASH MEMO', 'CREDIT NOTE', 'CREDIT CARD INVOICE'], true);
+        // A template can switch PKT No. and the Item Code values off entirely
+        // ('show_pkt_no' / 'show_item_code' in config/invoice_letterheads.php). The Item Code
+        // COLUMN stays in place when it is switched off, because the artwork has the label
+        // pre-printed — only the values stop being filled in, like the reference bill.
+        if (array_key_exists('show_pkt_no', $tpl)) {
+            $showPktNo = $showPktNo && (bool) $tpl['show_pkt_no'];
+        }
+        // Item Code values are not printed on ANY document. On the full-page sheets the
+        // "Item Code" COLUMN stays where it is, because the artwork has that label
+        // pre-printed — only the values are left blank. On the slips, which have no such
+        // column, this also drops the code that used to be prefixed to the description.
+        // A template can put them back with 'show_item_code' => true.
+        $showItemCode = (bool) ($tpl['show_item_code'] ?? false);
+        // Most full-page templates (ljp, rjc, fbd, noida, hse, av) have a tall 'invoice' box
+        // (25-36mm) with plenty of room to print Manager / S.M. Code on their own full-size,
+        // clearly labelled lines. 'hsd' (14mm) and every landscape slip (8-14.5mm) don't — there
+        // the same lines would run into the item table header, so they fall back to a single
+        // tightly-spaced small-font line instead.
+        $roomyInvoiceBox = ($tpl['invoice'][3] ?? 0) >= 20;
+        // The slips leave only ~25mm of clear artwork for this box, between the party block
+        // and the logo. There "No. <number>  Date <date>" cannot share a line at any readable
+        // size, so a narrow box gets its own tighter type scale (see the .narrow rule) and
+        // puts the number, the date and the salesman each on a line of their own.
+        // Narrow OR short: the hsd slip, for instance, is 52mm wide but only 8.5mm tall,
+        // which is just as tight. Either one switches on the compact type scale.
+        $narrowBox = ($tpl['invoice'][2] ?? 60) < 45 || ($tpl['invoice'][3] ?? 20) < 12;
 
         $shownHeader = [
             'AccName',
@@ -913,6 +973,20 @@
         <div class="page">
             <img class="bg" src="{{ $bg }}" alt="">
 
+            {{-- "Since <year>" mark in the letterhead's top corner. Per template, because
+                 each artwork has its own free spot and Rajco carries a different year:
+                 'since' => [year, x mm, y mm, font pt] in config/invoice_letterheads.php.
+                 Leave the key out of a template to print nothing on it. --}}
+            @if (!empty($tpl['since']))
+                <div class="abs"
+                    style="left: {{ $tpl['since'][1] }}mm; top: {{ $tpl['since'][2] }}mm;
+                           font-family: 'Times New Roman', Times, serif; font-style: italic;
+                           font-size: {{ $tpl['since'][3] ?? 10 }}pt; color: #3c3c3c;
+                           white-space: nowrap;">
+                    Since {{ $tpl['since'][0] }}
+                </div>
+            @endif
+
             {{-- Column titles for sheets whose artwork has the table header band but no printed labels --}}
             @foreach ($tpl['header_labels'] ?? [] as $hl)
                 <div class="cell {{ $hl[3] === 'center' ? 'c' : ($hl[3] === 'right' ? 'r' : 'l') }}"
@@ -946,18 +1020,57 @@
 
                 {{-- Document details --}}
                 @if (!empty($tpl['invoice']))
-                    <div class="abs box {{ !empty($tpl['compact']) ? 'cmp' : '' }}"
-                        style="left: {{ $tpl['invoice'][0] }}mm; top: {{ $tpl['invoice'][1] }}mm; width: {{ $tpl['invoice'][2] }}mm; height: {{ $tpl['invoice'][3] }}mm;">
+                    <div class="abs box {{ !empty($tpl['compact']) ? 'cmp' : '' }} {{ $narrowBox ? 'narrow' : '' }}"
+                        {{-- overflow:hidden is a hard guard: the slips leave only ~10mm of clear
+                             artwork above the pre-printed item header bar, so if a long document
+                             number or name ever grows this block it gets clipped instead of
+                             printing across the bar. --}}
+                        style="left: {{ $tpl['invoice'][0] }}mm; top: {{ $tpl['invoice'][1] }}mm; width: {{ $tpl['invoice'][2] }}mm; height: {{ $tpl['invoice'][3] }}mm; overflow: hidden; font-weight: bold; color: #000; {{ $roomyInvoiceBox || $narrowBox ? '' : 'font-size: 7pt;' }}">
                         {{-- Line clarifies which document number this is (Cash Memo No. /
                              Invoice No. / etc., from $docTypeLabel) instead of a bare "No." --}}
-                        <span class="lbl">{{ $docTypeLabel }} No.</span> <strong>{{ $displayNo }}</strong>
-                        &nbsp;&nbsp; <span class="lbl">Date</span> {{ $shortDate }}<br>
-                        @if (!empty($tpl['invoice_pkt_sales']))
-                            <span class="lbl">PKT No.</span> {{ $pktNo ?? '-' }} &nbsp; <span
-                                class="lbl">Sales</span> {{ $salesMan !== '' ? $salesMan : '-' }}<br>
-                        @endif
-                        @if (!empty($header['EWAYBILL']))
-                            <span class="lbl">E-Way Bill</span> {{ $header['EWAYBILL'] }}
+                        {{-- Whole box bold/black throughout (No./Date too), on every template;
+                             bold text is wider, so the cramped (non-roomy) boxes drop to 7pt here
+                             to stop "No. / Date" wrapping any worse than before. --}}
+                        {{-- No./Date is one line at a slightly smaller size so "30-Nov-2026"
+                             fits beside the document number instead of dropping the year onto
+                             its own line. Each half is nowrap, so if a very long number still
+                             forces a break, the whole "Date 30-Nov-2026" moves down together
+                             and the date itself is never split. --}}
+                        <span style="{{ $narrowBox ? '' : 'font-size: ' . ($roomyInvoiceBox ? '6.8pt' : '6.2pt') . ';' }}">
+                            <span style="white-space: nowrap;"><span class="lbl" style="color: inherit;">{{ $docTypeLabel }} No.</span>
+                                <strong>{{ $displayNo }}</strong></span>{!! $narrowBox ? '<br>' : '&nbsp; ' !!}<span style="white-space: nowrap;"><span class="lbl" style="color: inherit;">Date</span>
+                                {{ $shortDate }}</span>
+                        </span><br>
+                        @if ($roomyInvoiceBox)
+                            {{-- Enough room here for full-size, clearly labelled, separate lines,
+                                 set fully bold/black to match the reference printout. --}}
+                            @if ($showPktNo)
+                                <span class="lbl" style="color: inherit;">PKT No. :</span> {{ $pktNo ?? '-' }}<br>
+                            @endif
+                            <span class="lbl" style="color: inherit;">S.M. Code :</span>
+                            {{ $salesCode !== '' ? $salesCode : '-' }}{{ $salesMan !== '' ? ' - '.$salesMan : '' }}<br>
+                            <span class="lbl" style="color: inherit;">Manager :</span> {{ $managerName !== '' ? $managerName : '-' }}
+                            @if (!empty($header['EWAYBILL']))
+                                <br><span class="lbl" style="color: inherit;">E-Way Bill :</span> {{ $header['EWAYBILL'] }}
+                            @endif
+                        @else
+                            {{-- This box (and every slip) was never sized for the extra rows
+                                 these add, so they're set in a smaller font with tight spacing
+                                 to avoid bleeding into the item table header below. --}}
+                            <span style="{{ $narrowBox ? '' : 'font-size: 5pt; line-height: 0.95;' }} font-weight: bold; color: #000;">
+                                @if ($showPktNo)
+                                    <span class="lbl" style="color: inherit;">PKT:</span> {{ $pktNo ?? '-' }}&nbsp;
+                                @endif
+                                {{-- Salesman first, then manager - same order as the roomy branch
+                                     above. Each gets a line of its own: run together they read as
+                                     one name ("S.M.Code: 3266/SIMRAN Mgr: RENU CHOPRA"). --}}
+                                <span class="lbl" style="color: inherit;">S.M.Code:</span>
+                                {{ $salesCode !== '' ? $salesCode : '-' }}{{ $salesMan !== '' ? '/'.$salesMan : '' }}<br>
+                                <span class="lbl" style="color: inherit;">Mgr:</span> {{ $managerName !== '' ? $managerName : '-' }}
+                                @if (!empty($header['EWAYBILL']))
+                                    &nbsp;<span class="lbl" style="color: inherit;">EWB:</span> {{ $header['EWAYBILL'] }}
+                                @endif
+                            </span>
                         @endif
                     </div>
                 @endif
@@ -1030,6 +1143,20 @@
                         && !str_starts_with((string) $descVal, $itemCodeVal)) {
                         $descVal = $itemCodeVal . ($descVal === '-' ? '' : ' ' . $descVal);
                     }
+                    // Reference-bill number layout, opt-in per template via 'rate_ext':
+                    //   Rate column  -> "@ <rate>"
+                    //   Ext column   -> "= <qty x rate>"   (the line extension, before discount)
+                    //   Amount column-> the line's NET (extension less its own discount)
+                    // On a line that carries a discount the net is printed on the "Less Disc"
+                    // sub-line instead of the item row, exactly like the reference bill, so the
+                    // extension and the net never sit on the same row.
+                    $rateExt = !empty($tpl['rate_ext']);
+                    $rowExt =
+                        $rateVal !== null
+                            ? (float) $rateVal * (float) ($item['Quantity'] ?? 0)
+                            : (float) ($item['Amount'] ?? 0);
+                    $rowDisc = (float) ($item['RowDiscAmt'] ?? 0);
+                    $rowNet = $rowExt - $rowDisc;
                     $cellMap = [
                         'sno' => $serial,
                         'item_code' => trim((string) ($item['CmItemLabel'] ?? '')) !== '' ? $item['CmItemLabel'] : ($itemCodeVal !== '' ? $itemCodeVal : '-'),
@@ -1045,16 +1172,21 @@
                             ? trim(rtrim(rtrim(number_format((float) ($item['Quantity'] ?? 0), 4, '.', ''), '0'), '.') . ' ' . $item['CmQtyLabel'])
                             : ($item['Quantity'] ?? '-'),
                         'unit' => $unitVal,
-                        'rate' => $fmt($rateVal),
+                        'rate' => $rateExt && $rateVal !== null ? '@ ' . $fmt($rateVal) : $fmt($rateVal),
+                        'ext' => $rateExt ? '= ' . $fmt($rowExt) : $fmt($rowExt),
                         // Amount cell shown as ORate x Qty (list price, discount ignored) — the row's
                         // actual (discounted) Amount is still used for the Discount/Net totals below,
                         // only this printed cell is undiscounted. When this document's rate is
                         // GST-inclusive (ORate already has GST baked in), that's all that's shown
                         // here — no separate line. When the rate is GST-exclusive, the "GST x%"
                         // sub-line below shows the tax separately/on top (see $hasGstLine below).
-                        'amount' => $fmt(
-                            $rateVal !== null ? (float) $rateVal * (float) ($item['Quantity'] ?? 0) : ($item['Amount'] ?? null),
-                        ),
+                        'amount' => $rateExt
+                            ? ($rowDisc > 0.004 ? '' : $fmt($rowNet))
+                            : $fmt(
+                                $rateVal !== null
+                                    ? (float) $rateVal * (float) ($item['Quantity'] ?? 0)
+                                    : ($item['Amount'] ?? null),
+                            ),
                     ];
                     $rowTop = $cursorY;
                     // Long descriptions wrap onto a second line inside the same row (smaller font),
@@ -1064,6 +1196,8 @@
                     $descColX = 0;
                     $amtColX = 0;
                     $amtColW = 0;
+                    $extColX = 0;
+                    $extColW = 0;
                     foreach ($cols as $dc) {
                         if ($dc[0] === 'desc') {
                             $descColX = $dc[2];
@@ -1072,6 +1206,10 @@
                         if ($dc[0] === 'amount') {
                             $amtColX = $dc[2];
                             $amtColW = $dc[3] - $dc[2];
+                        }
+                        if ($dc[0] === 'ext') {
+                            $extColX = $dc[2];
+                            $extColW = $dc[3] - $dc[2];
                         }
                     }
                     $descCap = (int) floor(max(1, $descColW - 2) / 1.7);
@@ -1105,10 +1243,23 @@
                     $hasGstLine = $item['RowGstAmt'] > 0.004 && $descColW > 0 && !$item['RowHasGst'];
                 @endphp
                 @if ($hasDiscLine)
-                    <div class="cell l" style="left: {{ $descColX }}mm; width: {{ $descColW }}mm; top: {{ $subY }}mm; height: {{ $subH }}mm; line-height: {{ $subH }}mm; font-size: 6.5pt; color: #b00020;">
-                        Less : Disc {{ $fmtPct($item['RowDiscPct']) }}%</div>
-                    <div class="cell r" style="left: {{ $amtColX }}mm; width: {{ $amtColW }}mm; top: {{ $subY }}mm; height: {{ $subH }}mm; line-height: {{ $subH }}mm; font-size: 6.5pt; color: #b00020;">
-                        -{{ $fmt($item['RowDiscAmt']) }}</div>
+                    @if ($rateExt && $extColW > 0)
+                        {{-- Reference-bill layout: "Less Disc x %" sits to the LEFT of the Ext
+                             column (so it reads straight into the "- discount" figure), the
+                             discount itself goes in Ext, and the line's net lands in Amount —
+                             the same row the reference prints 39,900.00 on. --}}
+                        <div class="cell r" style="left: {{ $descColX }}mm; width: {{ $extColX - $descColX - 1 }}mm; top: {{ $subY }}mm; height: {{ $subH }}mm; line-height: {{ $subH }}mm; font-size: 6.5pt;">
+                            Less Disc {{ number_format((float) $item['RowDiscPct'], 2) }} %</div>
+                        <div class="cell r" style="left: {{ $extColX }}mm; width: {{ $extColW }}mm; top: {{ $subY }}mm; height: {{ $subH }}mm; line-height: {{ $subH }}mm; font-size: 6.5pt;">
+                            - {{ $fmt($item['RowDiscAmt']) }}</div>
+                        <div class="cell r" style="left: {{ $amtColX }}mm; width: {{ $amtColW }}mm; top: {{ $subY }}mm; height: {{ $subH }}mm; line-height: {{ $subH }}mm; font-size: 6.5pt;">
+                            {{ $fmt($rowNet) }}</div>
+                    @else
+                        <div class="cell l" style="left: {{ $descColX }}mm; width: {{ $descColW }}mm; top: {{ $subY }}mm; height: {{ $subH }}mm; line-height: {{ $subH }}mm; font-size: 6.5pt; color: #b00020;">
+                            Less : Disc {{ $fmtPct($item['RowDiscPct']) }}%</div>
+                        <div class="cell r" style="left: {{ $amtColX }}mm; width: {{ $amtColW }}mm; top: {{ $subY }}mm; height: {{ $subH }}mm; line-height: {{ $subH }}mm; font-size: 6.5pt; color: #b00020;">
+                            -{{ $fmt($item['RowDiscAmt']) }}</div>
+                    @endif
                     @php $subY += $subH; @endphp
                 @endif
                 @if ($hasGstLine)
@@ -1119,6 +1270,32 @@
                 @endif
                 @php $cursorY += $itemHeight($idx); @endphp
             @endforeach
+
+            {{-- Quantity total, printed under the Quantity column directly below the last item
+                 row (reference-bill templates only). The reference prints it on the Gross
+                 Amount line, but several of these sheets start their totals table inside the
+                 Quantity column's own x-range, so it is anchored to the column instead — same
+                 column, no overlap with the totals block. --}}
+            @if (!empty($tpl['rate_ext']) && $pageNo === count($chunks) - 1)
+                @php
+                    $qtyColX = 0;
+                    $qtyColW = 0;
+                    foreach ($cols as $qc) {
+                        if ($qc[0] === 'qty') {
+                            $qtyColX = $qc[2];
+                            $qtyColW = $qc[3] - $qc[2];
+                        }
+                    }
+                    $qtyTotal = 0.0;
+                    foreach ($items as $qi) {
+                        $qtyTotal += (float) ($qi['Quantity'] ?? 0);
+                    }
+                @endphp
+                @if ($qtyColW > 0 && $qtyTotal > 0)
+                    <div class="cell c" style="left: {{ $qtyColX }}mm; width: {{ $qtyColW }}mm; top: {{ $cursorY + 0.4 }}mm; height: {{ $rowH }}mm; line-height: {{ $rowH }}mm; font-weight: bold; border-top: 0.25mm solid #333;">
+                        {{ number_format($qtyTotal, 2) }}</div>
+                @endif
+            @endif
 
             {{-- Totals on the last letterhead page --}}
             @if ($pageNo === count($chunks) - 1)
@@ -1178,7 +1355,14 @@
                     // row and the pre-printed footer rule on that artwork.
                     $fmtRate = fn($r) => rtrim(rtrim(number_format($r, 2, '.', ''), '0'), '.');
                     $gstBoxX = $tpl['gst_box'][0] ?? 4;
-                    $gstBoxY = $tpl['gst_box'][1] ?? $tpl['totals'][1];
+                    // "Your Saving" (reference-bill templates only) is printed above the GST
+                    // legend, so the whole legend / GST DETAILS / amount-in-words stack slides
+                    // down by exactly one line when it is shown and stays put when it is not.
+                    $savingTotal = (float) array_sum(array_column($items, 'RowDiscAmt'));
+                    $showSaving = !empty($tpl['rate_ext']) && $savingTotal > 0.004;
+                    $savingH = $showSaving ? 3.2 : 0.0;
+                    $savingY = $tpl['gst_box'][1] ?? $tpl['totals'][1];
+                    $gstBoxY = $savingY + $savingH;
                     $gstColCount = $isIgst ? 3 : 4;
                     // A touch wider when rows carry a "(Incl.)"/"(Excl.)" label in the Rate
                     // column (mixed document — see $hasBothTypes below) so that label never wraps.
@@ -1257,6 +1441,62 @@
                     $wordsY = $gstTableY + $gstTableH + ($gstTableH > 0 ? 0.5 : ($legendH > 0 ? 0.5 : 0));
                     $wordsW = max(60, ($tpl['totals'][0] + $tpl['totals'][2]) - $gstBoxX);
                 @endphp
+                @php
+                    // Bank strip: this location's bankers, printed low on the sheet, on the
+                    // four document types that are actually paid against. 'bank_box' =>
+                    // [x mm, y mm, width mm] per template, because every artwork has its own
+                    // clear band between the amount-in-words line and the pre-printed footer.
+                    $bankDocTypes = ['INVOICE', 'QUOTATION', 'PERFORMA', 'RECEIPT'];
+                    // Laid out like the printed bill: bank name and A/C No. on the first
+                    // line, then IFSC / branch / account name indented underneath.
+                    $bankLine1 = [];
+                    if (! empty($bank['BankName'])) {
+                        $bankLine1[] = $bank['BankName'];
+                    }
+                    if (! empty($bank['BankAccNo'])) {
+                        $bankLine1[] = 'A/C NO. ' . $bank['BankAccNo'];
+                    }
+                    $bankLine2 = [];
+                    if (! empty($bank['BankIFSC'])) {
+                        $bankLine2[] = 'IFSC Code : ' . $bank['BankIFSC'];
+                    }
+                    foreach (['BankBranch', 'BankHolder'] as $bankKey) {
+                        if (! empty($bank[$bankKey])) {
+                            $bankLine2[] = $bank[$bankKey];
+                        }
+                    }
+                    $showBank = ($bankLine1 !== [] || $bankLine2 !== [])
+                        && !empty($tpl['bank_box'])
+                        && in_array($docTypeLabel, $bankDocTypes, true);
+                    // The amount-in-words line above this one is positioned dynamically (it
+                    // follows however many GST rate rows the document has), so the configured
+                    // y is only a floor: the strip always clears the words line as well.
+                    $bankY = max((float) ($tpl['bank_box'][1] ?? 0), $wordsY + 1.9);
+                @endphp
+                @if ($showBank)
+                    @php
+                        // Second line sits under the bank name, where the printed bill indents
+                        // it — measured off "Our Bankers " at this font size.
+                        $bankFs = $tpl['bank_box'][3] ?? 5.6;
+                        $bankIndent = round($bankFs * 2.4, 1);
+                    @endphp
+                    <div class="abs"
+                        style="left: {{ $tpl['bank_box'][0] }}mm; top: {{ $bankY }}mm; width: {{ $tpl['bank_box'][2] }}mm; font-size: {{ $bankFs }}pt; line-height: 1.1; color: #111;">
+                        <span class="lbl" style="color: inherit; font-size: inherit; font-weight: bold; font-style: italic;">Our Bankers</span>
+                        &nbsp;{!! implode('&nbsp; &nbsp; &nbsp;', array_map('e', $bankLine1)) !!}
+                        @if ($bankLine2 !== [])
+                            <br><span style="padding-left: {{ $bankIndent }}mm;">{!! implode('&nbsp; &nbsp; &nbsp;', array_map('e', $bankLine2)) !!}</span>
+                        @endif
+                    </div>
+                @endif
+
+                @if ($showSaving)
+                    {{-- Total of every line's own discount, printed on the left exactly like the
+                         reference bill ("Your Saving = 17100.00"), above the GST DETAILS block. --}}
+                    <div class="abs" style="left: {{ $gstBoxX }}mm; top: {{ $savingY }}mm; font-size: 7pt; font-weight: bold; white-space: nowrap;">
+                        Your Saving &nbsp;= {{ $fmt($savingTotal) }}
+                    </div>
+                @endif
                 @if ($taxAmtAny > 0.004)
                 <div class="abs" style="left: {{ $gstBoxX }}mm; top: {{ $gstBoxY }}mm; width: {{ $gstLegendW }}mm; font-size: 5pt; line-height: 1.1;">
                     <strong style="font-style: italic;">GST DETAILS :</strong> {{ $gstLegend }}

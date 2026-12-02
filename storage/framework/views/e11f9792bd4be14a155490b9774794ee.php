@@ -207,9 +207,55 @@
                                        placeholder="#007bff" readonly>
                                 <small class="text-muted d-block mt-2">Hex format (#RRGGBB)</small>
                             </div>
-                            <button type="button" class="btn btn-outline-secondary btn-sm" id="clearColorBtn" 
+                            <button type="button" class="btn btn-outline-secondary btn-sm" id="clearColorBtn"
                                     style="margin-top: 4px;"> Clear
                             </button>
+                        </div>
+                    </div>
+
+                    
+                    <hr class="my-4">
+                    <div class="mb-3">
+                        <h6 class="mb-1"><strong>Bank Details</strong>
+                            <span class="badge bg-success ms-2">Printed on PDF</span>
+                        </h6>
+                        <small class="text-muted d-block mb-3">
+                            Shown at the bottom of this location's Invoice, Quotation, Performa and
+                            Receipt PDFs. Leave blank to print nothing.
+                        </small>
+
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="bankName" class="form-label"><strong>Bank Name</strong></label>
+                                <input type="text" class="form-control form-control-lg" id="bankName"
+                                       name="BankName" maxlength="120" autocomplete="off"
+                                       placeholder="e.g. AU Small Finance Bank">
+                            </div>
+                            <div class="col-md-6">
+                                <label for="bankHolder" class="form-label"><strong>Account Name</strong></label>
+                                <input type="text" class="form-control form-control-lg" id="bankHolder"
+                                       name="BankHolder" maxlength="150" autocomplete="off"
+                                       placeholder="e.g. HOME SAAZ DECORATOR">
+                            </div>
+                            <div class="col-md-6">
+                                <label for="bankAccNo" class="form-label"><strong>A/C No.</strong></label>
+                                <input type="text" class="form-control form-control-lg" id="bankAccNo"
+                                       name="BankAccNo" maxlength="40" autocomplete="off"
+                                       placeholder="e.g. 1111119810088899">
+                            </div>
+                            <div class="col-md-3">
+                                <label for="bankIfsc" class="form-label"><strong>IFSC Code</strong></label>
+                                <input type="text" class="form-control form-control-lg" id="bankIfsc"
+                                       name="BankIFSC" maxlength="20" autocomplete="off"
+                                       placeholder="e.g. AUBL0002456"
+                                       style="text-transform: uppercase;">
+                            </div>
+                            <div class="col-md-3">
+                                <label for="bankBranch" class="form-label"><strong>Branch / City</strong></label>
+                                <input type="text" class="form-control form-control-lg" id="bankBranch"
+                                       name="BankBranch" maxlength="120" autocomplete="off"
+                                       placeholder="e.g. New Delhi">
+                            </div>
                         </div>
                     </div>
                 </form>
@@ -421,6 +467,12 @@ function loadLocationToModal(locationId) {
                 $('#locationAddress').val(location.LocationAddress || '');
                 $('#gstNumber').val(location.GST ?? '');
                 $('#databaseName').val(location.DatabaseName ?? '');
+                // Bank details (printed on this location's Invoice / Quotation / Performa / Receipt PDFs)
+                $('#bankName').val(location.BankName ?? '');
+                $('#bankHolder').val(location.BankHolder ?? '');
+                $('#bankAccNo').val(location.BankAccNo ?? '');
+                $('#bankIfsc').val(location.BankIFSC ?? '');
+                $('#bankBranch').val(location.BankBranch ?? '');
 
                 if (location.Color) {
                     $('#colorPicker').val(location.Color);
@@ -563,7 +615,12 @@ function saveLocation() {
         LocationAddress: locationAddress,
         GST: gstValue === '' ? null : gstValue,
         Color: colorValue === '' ? null : colorValue,
-        DatabaseName: ($('#databaseName').val() || '').trim().toUpperCase() || null
+        DatabaseName: ($('#databaseName').val() || '').trim().toUpperCase() || null,
+        BankName: ($('#bankName').val() || '').trim() || null,
+        BankHolder: ($('#bankHolder').val() || '').trim() || null,
+        BankAccNo: ($('#bankAccNo').val() || '').trim() || null,
+        BankIFSC: ($('#bankIfsc').val() || '').trim().toUpperCase() || null,
+        BankBranch: ($('#bankBranch').val() || '').trim() || null
     };
 
     const saveBtn = $('#saveLocationBtn');
@@ -593,6 +650,7 @@ function saveLocation() {
                 $('#locationAddress').val('');
                 $('#gstNumber').val('');
                 $('#databaseName').val('');
+                $('#bankName, #bankHolder, #bankAccNo, #bankIfsc, #bankBranch').val('');
                 $('#colorPicker').val('#007bff');
                 $('#colorCode').val('');
                 $('#colorPreview').css('background-color', '#007bff');

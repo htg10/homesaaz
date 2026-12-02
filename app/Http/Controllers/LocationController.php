@@ -17,7 +17,7 @@ class LocationController extends Controller
             return Schema::getColumnListing('Location');
         } catch (\Exception $e) {
             Log::error('Error getting Location columns: ' . $e->getMessage());
-            return ['LocationID', 'Locationcode', 'LocationName', 'LocationAddress', 'GST', 'Color', 'QRCODE', 'DatabaseName'];
+            return ['LocationID', 'Locationcode', 'LocationName', 'LocationAddress', 'GST', 'Color', 'QRCODE', 'DatabaseName', 'BankName', 'BankAccNo', 'BankIFSC', 'BankBranch', 'BankHolder'];
         }
     }
 
@@ -38,7 +38,7 @@ class LocationController extends Controller
             $availableColumns = $this->getLocationColumns();
             
             // Columns we want to select (in order of priority)
-            $desiredColumns = ['LocationID', 'Locationcode', 'LocationName', 'LocationAddress', 'GST', 'Color', 'QRCODE', 'DatabaseName'];
+            $desiredColumns = ['LocationID', 'Locationcode', 'LocationName', 'LocationAddress', 'GST', 'Color', 'QRCODE', 'DatabaseName', 'BankName', 'BankAccNo', 'BankIFSC', 'BankBranch', 'BankHolder'];
             
             // Only select columns that exist
             $columnsToSelect = array_intersect($desiredColumns, $availableColumns);
@@ -120,7 +120,7 @@ class LocationController extends Controller
             // paginate the Laravel collection below.
             //
             // Select only available columns
-            $desiredColumns = ['LocationID', 'Locationcode', 'LocationName', 'LocationAddress', 'GST', 'Color', 'QRCODE', 'DatabaseName'];
+            $desiredColumns = ['LocationID', 'Locationcode', 'LocationName', 'LocationAddress', 'GST', 'Color', 'QRCODE', 'DatabaseName', 'BankName', 'BankAccNo', 'BankIFSC', 'BankBranch', 'BankHolder'];
             $columnsToSelect = array_intersect($desiredColumns, $availableColumns);
             $columnsToSelect = array_values($columnsToSelect);
             
@@ -150,6 +150,11 @@ class LocationController extends Controller
                     'Color' => $location->Color ?? null,
                     'QRCODE' => $location->QRCODE ?? null,
                     'DatabaseName' => $location->DatabaseName ?? null,
+                    'BankName' => $location->BankName ?? null,
+                    'BankAccNo' => $location->BankAccNo ?? null,
+                    'BankIFSC' => $location->BankIFSC ?? null,
+                    'BankBranch' => $location->BankBranch ?? null,
+                    'BankHolder' => $location->BankHolder ?? null,
                 ];
                 return $row;
             });
@@ -186,7 +191,7 @@ class LocationController extends Controller
         try {
             $availableColumns = $this->getLocationColumns();
             
-            $desiredColumns = ['LocationID', 'Locationcode', 'LocationName', 'LocationAddress', 'GST', 'Color', 'QRCODE', 'DatabaseName'];
+            $desiredColumns = ['LocationID', 'Locationcode', 'LocationName', 'LocationAddress', 'GST', 'Color', 'QRCODE', 'DatabaseName', 'BankName', 'BankAccNo', 'BankIFSC', 'BankBranch', 'BankHolder'];
             $columnsToSelect = array_intersect($desiredColumns, $availableColumns);
             $columnsToSelect = array_values($columnsToSelect);
 
@@ -217,6 +222,11 @@ class LocationController extends Controller
                     'Color' => $location->Color ?? null,
                     'QRCODE' => $location->QRCODE ?? null,
                     'DatabaseName' => $location->DatabaseName ?? null,
+                    'BankName' => $location->BankName ?? null,
+                    'BankAccNo' => $location->BankAccNo ?? null,
+                    'BankIFSC' => $location->BankIFSC ?? null,
+                    'BankBranch' => $location->BankBranch ?? null,
+                    'BankHolder' => $location->BankHolder ?? null,
                 ]
             ]);
         } catch (\Exception $e) {
@@ -243,7 +253,15 @@ class LocationController extends Controller
                 'LocationAddress' => 'nullable|string|max:500',
                 'GST' => 'nullable|string|max:50',
                 'Color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
-                'DatabaseName' => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9_]+$/']
+                'DatabaseName' => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9_]+$/'],
+                // Bank details printed on this location's Invoice / Quotation / Performa /
+                // Receipt PDFs. All optional: a branch with nothing filled in simply prints
+                // no bank strip.
+                'BankName' => 'nullable|string|max:120',
+                'BankAccNo' => ['nullable', 'string', 'max:40', 'regex:/^[0-9A-Za-z \-]*$/'],
+                'BankIFSC' => ['nullable', 'string', 'max:20', 'regex:/^[A-Za-z0-9]*$/'],
+                'BankBranch' => 'nullable|string|max:120',
+                'BankHolder' => 'nullable|string|max:150'
             ];
 
             if ($isEdit) {
@@ -283,6 +301,18 @@ class LocationController extends Controller
             if (in_array('DatabaseName', $availableColumns)) {
                 $db = strtoupper(trim((string) $request->input('DatabaseName', '')));
                 $data['DatabaseName'] = $db !== '' ? $db : null;
+            }
+
+            // Bank details (same pattern: written only when the column exists, so the screen
+            // keeps working against a database where the SQL hasn't been run yet).
+            foreach (['BankName', 'BankAccNo', 'BankIFSC', 'BankBranch', 'BankHolder'] as $bankCol) {
+                if (in_array($bankCol, $availableColumns)) {
+                    $val = trim((string) $request->input($bankCol, ''));
+                    if ($bankCol === 'BankIFSC') {
+                        $val = strtoupper($val);
+                    }
+                    $data[$bankCol] = $val !== '' ? $val : null;
+                }
             }
 
             // Location list is cached by permissions / Floor Wise Sales

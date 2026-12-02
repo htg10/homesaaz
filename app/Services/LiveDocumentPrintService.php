@@ -469,6 +469,7 @@ class LiveDocumentPrintService
                 CashMemoDet.CaMoDetID, CashMemoDet.Quantity, CashMemoDet.Rate, CashMemoDet.ORate, CashMemoDet.TaxID, CashMemoDet.TaxPrate, CashMemoDet.TaxAmt, CashMemoDet.DiscPct, CashMemoDet.DiscAmt, CashMemoDet.Amount, CashMemoDet.NetTax, CashMemoDet.IncTax, CashMemoDet.ExTax, CashMemoDet.ItemCode, CashMemoDet.DiscountAmount, CashMemoDet.Actualdisc, CashMemoDet.IUnit, CashMemoDet.TQty, CashMemoDet.Mat, CashMemoDet.DiscNotAllow,
                 Employee.EmpName AS SiteManName,
                 Employee_1.EmpName AS TailorName,
+                Employee_Mgr.EmpName AS ManagerName,
                 Accounts_1.AccName,
                 Accounts_gst.AccName AS GstAccName,
                 {$taxCol},
@@ -493,6 +494,7 @@ class LiveDocumentPrintService
                 LEFT OUTER JOIN AliasItem AS AliasItem_1 ON ItemDet.ItemID = AliasItem_1.AliasID
                 LEFT OUTER JOIN Employee ON CashMemo.SalManID = Employee.EmployeeID
                 LEFT OUTER JOIN Employee AS Employee_1 ON CashMemo.TailorID = Employee_1.EmployeeID
+                LEFT OUTER JOIN Employee AS Employee_Mgr ON CashMemo.SiteManID = Employee_Mgr.EmployeeID
                 LEFT OUTER JOIN Accounts AS Accounts_1 ON CashMemo.AccountID = Accounts_1.AccountID
                 LEFT OUTER JOIN Address ON Accounts_1.AccountID = Address.AccountID
                 LEFT OUTER JOIN City ON Address.CityID = City.CityID
@@ -530,6 +532,7 @@ class LiveDocumentPrintService
                 CashMemoDet.CaMoDetID, CashMemoDet.Quantity, CashMemoDet.Rate, CashMemoDet.ORate, CashMemoDet.TaxID, CashMemoDet.TaxPrate, CashMemoDet.TaxAmt, CashMemoDet.DiscPct, CashMemoDet.DiscAmt, CashMemoDet.Amount, CashMemoDet.NetTax, CashMemoDet.IncTax, CashMemoDet.ExTax, CashMemoDet.ItemCode, CashMemoDet.DiscountAmount, CashMemoDet.Actualdisc, CashMemoDet.IUnit, CashMemoDet.TQty, CashMemoDet.Mat, CashMemoDet.DiscNotAllow,
                 Employee.EmpName AS SiteManName,
                 Employee_1.EmpName AS TailorName,
+                Employee_Mgr.EmpName AS ManagerName,
                 Accounts_1.AccName,
                 Accounts_gst.AccName AS GstAccName,
                 {$taxCol},
@@ -554,6 +557,7 @@ class LiveDocumentPrintService
                 LEFT OUTER JOIN AliasItem AS AliasItem_1 ON ItemDet.ItemID = AliasItem_1.AliasID
                 LEFT OUTER JOIN Employee ON CashMemo.SalManID = Employee.EmployeeID
                 LEFT OUTER JOIN Employee AS Employee_1 ON CashMemo.TailorID = Employee_1.EmployeeID
+                LEFT OUTER JOIN Employee AS Employee_Mgr ON CashMemo.SiteManID = Employee_Mgr.EmployeeID
                 LEFT OUTER JOIN Accounts AS Accounts_1 ON CashMemo.AccountID = Accounts_1.AccountID
                 LEFT OUTER JOIN Address ON Accounts_1.AccountID = Address.AccountID
                 LEFT OUTER JOIN City ON Address.CityID = City.CityID
@@ -596,6 +600,7 @@ class LiveDocumentPrintService
                 Accounts_1.AccName,
                 Address.Address AS Address, City.Name AS CityName, Address.CSTNO, Address.PIN,
                 Employee.EmpName,
+                Employee_Mgr.EmpName AS ManagerName,
                 ItemDet.HSNCODE, ItemDet.ItemCode AS MasterItemCode,
                 AliasItem.ItemName,
                 AliasItem_1.ItemName AS ItemName1,
@@ -613,6 +618,7 @@ class LiveDocumentPrintService
                 LEFT OUTER JOIN Address ON Accounts_1.AccountID = Address.AccountID
                 LEFT OUTER JOIN City ON Address.CityID = City.CityID
                 LEFT OUTER JOIN Employee ON CashMemo.SalManID = Employee.EmployeeID
+                LEFT OUTER JOIN Employee AS Employee_Mgr ON CashMemo.SiteManID = Employee_Mgr.EmployeeID
                 LEFT OUTER JOIN ItemDet ON CashMemoDet.ItemDetID = ItemDet.ItemDetID
                 LEFT OUTER JOIN BookSlip ON CashMemoDet.BookSlipID = BookSlip.BookSlipID
                 LEFT OUTER JOIN AliasItem ON CashMemoDet.AliasID = AliasItem.AliasID
@@ -706,7 +712,7 @@ class LiveDocumentPrintService
 
         $sql = "
             SELECT
-                BookReceiptDet.BookSlipNum, BookReceiptDet.AliasName,
+                BookReceiptDet.BookSlipNum, BookReceiptDet.AliasName, BookReceiptDet.SalManID,
                 {$unitCol}, BookReceiptDet.Quantity, BookReceiptDet.ORate,
                 BookReceiptDet.TaxAmt, BookReceiptDet.Amount,
                 BookReceiptDet.DiscountAmount, BookReceiptDet.DiscAmt, BookReceiptDet.IncTax,

@@ -6,6 +6,8 @@ use App\Services\LiveDocumentPrintService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class DocumentDownloadController extends Controller
 {
@@ -191,6 +193,12 @@ class DocumentDownloadController extends Controller
                 'seconds' => round(microtime(true) - $startedAt, 2),
             ]);
 
+            // Bank details of this location, printed at the foot of Invoice / Quotation /
+            // Performa / Receipt PDFs. Read straight off the Location master row, and only
+            // for the columns that exist — the screen and the PDF both keep working against
+            // a database where database/sql/add_bank_details_to_location.sql hasn't been run.
+            $bank = $this->locationBankDetails($locationID);
+
             // mm -> points for dompdf custom paper size
             $widthPt = $tpl['page'][0] * 72 / 25.4;
             $heightPt = $tpl['page'][1] * 72 / 25.4;
@@ -202,6 +210,7 @@ class DocumentDownloadController extends Controller
                 'header' => $header,
                 'items' => $rowsArr,
                 'tpl' => $tpl,
+                'bank' => $bank,
                 'bg' => $bg,
             ])->setPaper([0, 0, $widthPt, $heightPt]);
 
@@ -224,5 +233,47 @@ class DocumentDownloadController extends Controller
         ])->setPaper('a4', 'landscape');
 
         return $pdf->download($fileName);
+    }
+
+    /**
+     * Bank details for a location, for the foot of its PDFs.
+     *
+     * Returns an empty array when the Location table has no bank columns yet, or when
+     * this location has none filled in, so the view simply prints nothing.
+     */
+    private function locationBankDetails(int $locationID): array
+    {
+        $fields = ['BankName', 'BankAccNo', 'BankIFSC', 'BankBranch', 'BankHolder'];
+
+        try {
+            $available = array_values(array_intersect($fields, Schema::getColumnListing('Location')));
+            if ($available === []) {
+                return [];
+            }
+
+            $row = DB::table('Location')
+                ->where('LocationID', $locationID)
+                ->first($available);
+
+            if (! $row) {
+                return [];
+            }
+
+            $bank = [];
+            foreach ($available as $field) {
+                $value = trim((string) ($row->{$field} ?? ''));
+                if ($value !== '') {
+                    $bank[$field] = $value;
+                }
+            }
+
+            return $bank;
+        } catch (\Throwable $e) {
+            Log::warning('Location bank details unavailable', [
+                'locationID' => $locationID, 'error' => $e->getMessage(),
+            ]);
+
+            return [];
+        }
     }
 }
