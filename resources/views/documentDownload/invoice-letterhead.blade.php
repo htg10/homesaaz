@@ -1504,7 +1504,7 @@
                 <table class="gstdet" style="left: {{ $gstBoxX }}mm; top: {{ $gstTableY }}mm; width: {{ $gstBoxW }}mm;">
                     <tr class="hdr">
                         <td>Rate</td>
-                        <td>Taxable</td>
+                        <td>Taxable<  /td>
                         @if ($isIgst)
                             <td>IGST</td>
                         @else
