@@ -307,6 +307,84 @@ class UserAccessService
         return (int) ($ids[0] ?? 0);
     }
 
+    /**
+     * "HomeSaaz <LocationName>" for report file names - every download gets
+     * a location name, admins included. A user scoped to exactly one
+     * location gets that one; anyone with access to several (or an admin,
+     * with access to all) gets the first location in the system's own list,
+     * so the file name is never just the bare brand name.
+     */
+    public static function reportLocationLabel($user = null): string
+    {
+        $ids = self::allowedLocationIds($user);
+        $locations = self::allLocations();
+
+        if ($ids !== null && count($ids) === 1) {
+            foreach ($locations as $loc) {
+                if ($loc['id'] === $ids[0] && $loc['name'] !== '') {
+                    return 'HomeSaaz ' . $loc['name'];
+                }
+            }
+        }
+
+        foreach ($locations as $loc) {
+            if ($loc['name'] !== '') {
+                return 'HomeSaaz ' . $loc['name'];
+            }
+        }
+
+        return 'HomeSaaz';
+    }
+
+    /**
+     * Locations this user is allowed to pick from when downloading a report -
+     * every location for an admin (ids === null), only the ticked ones for a
+     * restricted user. [{id, name}] ordered by name, ready for a <select>.
+     */
+    public static function userLocationOptions($user = null): array
+    {
+        $ids = self::allowedLocationIds($user);
+        $locations = self::allLocations();
+
+        if ($ids === null) {
+            return array_values(array_map(
+                fn ($loc) => ['id' => $loc['id'], 'name' => $loc['name']],
+                array_filter($locations, fn ($loc) => $loc['name'] !== '')
+            ));
+        }
+
+        return array_values(array_map(
+            fn ($loc) => ['id' => $loc['id'], 'name' => $loc['name']],
+            array_filter($locations, fn ($loc) => in_array($loc['id'], $ids, true) && $loc['name'] !== '')
+        ));
+    }
+
+    /**
+     * "HomeSaaz <LocationName>" for the location the user explicitly picked
+     * (e.g. from the PDF download dropdown). Falls back to reportLocationLabel()
+     * when no id is given, it doesn't exist, or this user isn't allowed to see it.
+     */
+    public static function locationLabelForId($locationId, $user = null): string
+    {
+        $locationId = (int) $locationId;
+        if ($locationId <= 0) {
+            return self::reportLocationLabel($user);
+        }
+
+        $ids = self::allowedLocationIds($user);
+        if ($ids !== null && ! in_array($locationId, $ids, true)) {
+            return self::reportLocationLabel($user);
+        }
+
+        foreach (self::allLocations() as $loc) {
+            if ($loc['id'] === $locationId && $loc['name'] !== '') {
+                return 'HomeSaaz ' . $loc['name'];
+            }
+        }
+
+        return self::reportLocationLabel($user);
+    }
+
     /** null = all, otherwise upper-case Locationcodes the user may see. */
     public static function allowedLocationCodes($user = null): ?array
     {

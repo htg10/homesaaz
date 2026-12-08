@@ -5,7 +5,7 @@ use App\Http\Controllers\API\AuthController;
 use App\Http\Controllers\API\DashboardController;
 use App\Http\Controllers\API\UserController;
 use App\Http\Controllers\API\StockController;
-use App\Http\Controllers\API\UploadGateEntryBillController;
+use App\Http\Controllers\API\UploadgateentrybillController;
 use App\Http\Controllers\API\HomeStayController;
 use App\Http\Controllers\API\PendingRentController;
 use App\Http\Controllers\API\StudentDetailsController;
@@ -92,13 +92,13 @@ use App\Http\Controllers\API\LocationController;
 
         // --------- UPLOAD GATE ENTRY BILL ---------
         Route::prefix('uploadgateentrybill')->group(function () {
-            Route::get('/datatable', [UploadGateEntryBillController::class, 'datatable']);
-            Route::post('/save', [UploadGateEntryBillController::class, 'save']);
-            Route::get('/{id}', [UploadGateEntryBillController::class, 'show']);
-            Route::post('/{id}/approve', [UploadGateEntryBillController::class, 'approve']);
-            Route::post('/{id}/reject', [UploadGateEntryBillController::class, 'reject']);
-            Route::post('/{id}/update-status', [UploadGateEntryBillController::class, 'updateStatus']);
-            Route::delete('/{id}', [UploadGateEntryBillController::class, 'delete']);
+            Route::get('/datatable', [UploadgateentrybillController::class, 'datatable']);
+            Route::post('/save', [UploadgateentrybillController::class, 'save']);
+            Route::get('/{id}', [UploadgateentrybillController::class, 'show']);
+            Route::post('/{id}/approve', [UploadgateentrybillController::class, 'approve']);
+            Route::post('/{id}/reject', [UploadgateentrybillController::class, 'reject']);
+            Route::post('/{id}/update-status', [UploadgateentrybillController::class, 'updateStatus']);
+            Route::delete('/{id}', [UploadgateentrybillController::class, 'delete']);
         });
 
         // --------- HOME STAY ---------

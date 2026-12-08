@@ -36,7 +36,7 @@ class AttendanceController extends Controller
             return response()->json(['success' => true] + $result);
         } catch (\Throwable $e) {
             Log::error('Attendance Error', ['error' => $e->getMessage()]);
-
+[]
             return response()->json([
                 'success' => false,
                 'message' => 'Unable to load attendance data.',

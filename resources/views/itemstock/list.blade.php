@@ -5,6 +5,8 @@
 @php
     // Field access for this user (admin = all). Set on the User form.
     $itemAccess = $itemAccess ?? \App\Services\UserAccessService::fieldMap('item-stock');
+    // Locations this user may pick from when downloading the PDF.
+    $pdfLocations = $pdfLocations ?? \App\Services\UserAccessService::userLocationOptions();
 @endphp
 <div class="container-fluid">
 
@@ -24,6 +26,32 @@
                     <i class="bi bi-arrow-clockwise"></i> Reset
                 </button>
             </form>
+        </div>
+    </div>
+
+    <!-- PDF: choose a location before downloading (its name becomes the file name) -->
+    <div class="modal fade" id="pdfLocationModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Select Location</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <label for="pdfLocationSelect" class="form-label">The PDF file will be named after the location you pick.</label>
+                    <select id="pdfLocationSelect" class="form-select">
+                        @foreach($pdfLocations as $loc)
+                            <option value="{{ $loc['id'] }}">{{ $loc['name'] }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn btn-danger" id="pdfLocationConfirmBtn">
+                        <i class="bi bi-file-pdf"></i> Download PDF
+                    </button>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -570,34 +598,66 @@ function displayStockData(stock, locationCodes = [], locations = [], locationCol
     document.querySelectorAll('#detailsSection').forEach(el => el.style.display = 'block');
     document.getElementById('noDataMessage').style.display = 'none';
     
-    // Show PDF button
+    // Show PDF button - opens the location-picker modal instead of downloading directly
     const pdfBtn = document.getElementById('pdfBtn');
     if (pdfBtn) {
         pdfBtn.href = '#';
         pdfBtn.onclick = function(e) {
             e.preventDefault();
-            const itemCode = stock.ItemCode;
-            fetch('{{ route("itemstock.search") }}', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '{{ csrf_token() }}'
-                },
-                body: JSON.stringify({ itemCode: itemCode })
-            })
-            .then(response => response.json())
-            .then(data => {
-                if (data.success && data.data) {
-                    window.open('{{ route("itemstock.downloadPdf") }}?itemCode=' + encodeURIComponent(itemCode), '_blank');
-                } else {
-                    alert('Error refreshing data');
-                }
-            })
-            .catch(err => console.error(err));
+            pdfBtn.dataset.itemCode = stock.ItemCode;
+            const modalEl = document.getElementById('pdfLocationModal');
+            if (modalEl) {
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            }
         };
         pdfBtn.style.display = 'inline-block';
     }
 }
+
+// PDF modal "Download PDF" - re-validates the item then opens the PDF with the chosen location.
+document.addEventListener('DOMContentLoaded', function () {
+    const confirmBtn = document.getElementById('pdfLocationConfirmBtn');
+    if (!confirmBtn) return;
+
+    confirmBtn.onclick = function () {
+        const pdfBtn = document.getElementById('pdfBtn');
+        const itemCode = pdfBtn ? pdfBtn.dataset.itemCode : null;
+        const locationSelect = document.getElementById('pdfLocationSelect');
+        const locationId = locationSelect ? locationSelect.value : '';
+
+        if (!itemCode) {
+            alert('No item selected');
+            return;
+        }
+
+        fetch('{{ route("itemstock.search") }}', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '{{ csrf_token() }}'
+            },
+            body: JSON.stringify({ itemCode: itemCode })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success && data.data) {
+                let url = '{{ route("itemstock.downloadPdf") }}?itemCode=' + encodeURIComponent(itemCode);
+                if (locationId) {
+                    url += '&locationId=' + encodeURIComponent(locationId);
+                }
+                window.open(url, '_blank');
+
+                const modalEl = document.getElementById('pdfLocationModal');
+                if (modalEl) {
+                    bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                }
+            } else {
+                alert('Error refreshing data');
+            }
+        })
+        .catch(err => console.error(err));
+    };
+});
 
 // Dynamically generate branch-wise stock distribution table
 function generateBranchStockTable(stock, locationCodes = [], locations = [], locationColors = {}) {

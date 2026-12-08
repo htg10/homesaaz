@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Barryvdh\DomPDF\Facade\Pdf;
 use App\Models\UserFieldPermission;
@@ -75,6 +76,7 @@ class ItemStockController extends Controller
     {
         return view('itemstock.list', [
             'itemAccess' => UserAccessService::fieldMap('item-stock'),
+            'pdfLocations' => UserAccessService::userLocationOptions(),
         ]);
     }
 
@@ -114,7 +116,7 @@ class ItemStockController extends Controller
                     H.*,
                     ISNULL(U.Discount, 0) AS __ItemStockUpdateDiscount,
                     I.QualityName, I.SupplierName, I.SupplierMobileNo, I.ContactPerson,
-                    I.ItemImage, I.IImage
+                    I.ItemImage, I.IImage, I.SerialNo
                 FROM HSStock H
                 LEFT JOIN ItemDet I ON H.ItemDetID = I.SysItemDetID
                 LEFT JOIN ItemStockUpdateDis U ON H.ItemCode = U.ItemCode
@@ -282,6 +284,49 @@ class ItemStockController extends Controller
             Log::error('Item Image fetch error: ' . $e->getMessage());
             return null;
         }
+    }
+
+    /**
+     * Item photo as a base64 data: URI, for embedding straight into the PDF.
+     * DomPDF's remote-image fetch is disabled by default (config/dompdf.php's
+     * enable_remote), and the old image server (web.homesaaz.in:85) can be
+     * slow or unreachable, so the bytes are fetched/read here ourselves, with
+     * a short timeout on the remote case - the PDF just shows no photo at
+     * all if that fails, never a broken-image icon.
+     */
+    private function resolveImageDataUri($stock): ?string
+    {
+        $itemCode = trim((string) ($stock->ItemCode ?? ''));
+
+        // Local upload (public/items/<code>.<ext>) - read straight off disk, no network.
+        $localPath = $itemCode !== '' ? ItemImageStore::find($itemCode) : null;
+        if ($localPath && is_file($localPath)) {
+            $bytes = @file_get_contents($localPath);
+            if ($bytes !== false) {
+                $mime = @mime_content_type($localPath) ?: 'image/jpeg';
+                return 'data:' . $mime . ';base64,' . base64_encode($bytes);
+            }
+        }
+
+        // Otherwise fall back to the old image server, already resolved into
+        // $stock->ImageUrl - fetch with a short timeout so a slow/unreachable
+        // server never holds up PDF generation.
+        $url = $stock->ImageUrl ?? null;
+        if ($url && str_starts_with($url, 'http')) {
+            try {
+                $response = Http::timeout(5)->get($url);
+                if ($response->successful()) {
+                    $mime = $response->header('Content-Type') ?: 'image/jpeg';
+                    if (str_starts_with($mime, 'image/')) {
+                        return 'data:' . $mime . ';base64,' . base64_encode($response->body());
+                    }
+                }
+            } catch (\Exception $e) {
+                Log::warning('Item Stock PDF image fetch failed: ' . $e->getMessage());
+            }
+        }
+
+        return null;
     }
 
     public function uploadImage(Request $request)
@@ -461,7 +506,7 @@ class ItemStockController extends Controller
                     H.*,
                     ISNULL(U.Discount, 0) AS __ItemStockUpdateDiscount,
                     I.QualityName, I.SupplierName, I.SupplierMobileNo, I.ContactPerson,
-                    I.ItemImage, I.IImage
+                    I.ItemImage, I.IImage, I.SerialNo
                 FROM HSStock H
                 LEFT JOIN ItemDet I ON H.ItemDetID = I.SysItemDetID
                 LEFT JOIN ItemStockUpdateDis U ON H.ItemCode = U.ItemCode
@@ -495,27 +540,27 @@ class ItemStockController extends Controller
 
             $stock = $this->applyItemStockFieldPermissions($stock);
 
+            // Only what the report actually shows: Image, Item Name, Design Name,
+            // Color, Unit Name, Company Design Code (= ItemCode). No stock/pricing/
+            // branch-wise/supplier data - that's the web view's job, not this PDF's.
+            $imageDataUrl = $this->resolveImageDataUri($stock);
+
+            // Location picked in the PDF-download dropdown (if any) decides the
+            // file name; falls back to the user's own single/first location.
+            $locationId = $request->input('locationId');
+            $fileLabel = $locationId
+                ? UserAccessService::locationLabelForId($locationId)
+                : UserAccessService::reportLocationLabel();
+
             try {
                 $pdf = PDF::loadView('itemstock.pdf', [
                     'stock' => $stock,
-                    'access' => UserAccessService::fieldMap('item-stock'),
-                    'locationCodes' => $this->allowedBranchFilter(DB::table('Location')
-                        ->whereNotNull('Locationcode')
-                        ->where('Locationcode', '<>', '')
-                        ->orderBy('Locationcode')
-                        ->pluck('Locationcode')
-                        ->toArray()),
-                    'locations' => DB::table('Location')
-                        ->whereNotNull('Locationcode')
-                        ->where('Locationcode', '<>', '')
-                        ->select('Locationcode', 'Color')
-                        ->orderBy('Locationcode')
-                        ->get()
+                    'imageDataUrl' => $imageDataUrl,
                 ]);
-                return $pdf->download('ItemStockReport_' . $itemCode . '_' . date('Y-m-d') . '.pdf');
+                return $pdf->download($fileLabel . '.pdf');
             } catch (\Exception $pdfException) {
                 Log::warning('PDF generation failed, returning view instead: ' . $pdfException->getMessage());
-                return view('itemstock.pdf', ['stock' => $stock, 'access' => UserAccessService::fieldMap('item-stock')]);
+                return view('itemstock.pdf', ['stock' => $stock, 'imageDataUrl' => $imageDataUrl]);
             }
         } catch (\Exception $e) {
             Log::error('Download PDF Error: ' . $e->getMessage());
