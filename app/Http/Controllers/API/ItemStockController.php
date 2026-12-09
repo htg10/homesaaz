@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use App\Models\UserFieldPermission;
@@ -343,6 +344,45 @@ class ItemStockController extends Controller
     }
 
     /**
+     * Item photo as a base64 data: URI, for embedding straight into the PDF.
+     * DomPDF's remote-image fetch is disabled by default (config/dompdf.php's
+     * enable_remote), so the bytes are fetched/read here ourselves, with a
+     * short timeout on the remote case - the PDF just shows no photo at all
+     * if that fails, never a broken-image icon. (Mirrors the web
+     * ItemStockController's resolveImageDataUri().)
+     */
+    private function resolveImageDataUri($stock): ?string
+    {
+        $itemCode = trim((string) ($stock->ItemCode ?? ''));
+
+        $localPath = $itemCode !== '' ? ItemImageStore::find($itemCode) : null;
+        if ($localPath && is_file($localPath)) {
+            $bytes = @file_get_contents($localPath);
+            if ($bytes !== false) {
+                $mime = @mime_content_type($localPath) ?: 'image/jpeg';
+                return 'data:' . $mime . ';base64,' . base64_encode($bytes);
+            }
+        }
+
+        $url = $stock->ImageUrl ?? null;
+        if ($url && str_starts_with($url, 'http')) {
+            try {
+                $response = Http::timeout(5)->get($url);
+                if ($response->successful()) {
+                    $mime = $response->header('Content-Type') ?: 'image/jpeg';
+                    if (str_starts_with($mime, 'image/')) {
+                        return 'data:' . $mime . ';base64,' . base64_encode($response->body());
+                    }
+                }
+            } catch (\Exception $e) {
+                Log::warning('Item Stock PDF image fetch failed: ' . $e->getMessage());
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * ✅ Get all location codes with mapping
      */
     public function getLocationMapping()
@@ -557,7 +597,8 @@ class ItemStockController extends Controller
                         I.SupplierMobileNo,
                         I.ContactPerson,
                         I.ItemImage,
-                        I.IImage
+                        I.IImage,
+                        I.SerialNo
                     FROM HSStock H
                     LEFT JOIN ItemDet I ON H.ItemDetID = I.SysItemDetID
                     LEFT JOIN ItemStockUpdateDis U ON H.ItemCode = U.ItemCode
@@ -599,12 +640,23 @@ class ItemStockController extends Controller
                 unset($stock->IImage);
             }
 
+            // Photo embedded as base64 (DomPDF can't fetch remote images by default).
+            $imageDataUrl = $this->resolveImageDataUri($stock);
+
+            // Location picked by the app (if any) decides the file name; falls
+            // back to the user's own single/first location otherwise. Mirrors
+            // the web ItemStockController - no "ItemStock_<code>" names anymore.
+            $locationId = $request->input('locationId');
+            $fileLabel = $locationId
+                ? UserAccessService::locationLabelForId($locationId)
+                : UserAccessService::reportLocationLabel();
+
             $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('itemstock.pdf', [
                 'stock' => $stock,
-                'locationMapping' => $this->getLocationColumnMapping(),
+                'imageDataUrl' => $imageDataUrl,
             ]);
 
-            return $pdf->download("ItemStock_{$itemCode}.pdf");
+            return $pdf->download($fileLabel . '.pdf');
         } catch (\Exception $e) {
             return response()->json(['success' => false, 'message' => 'Error: '.$e->getMessage()], 500);
         }

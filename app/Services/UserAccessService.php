@@ -308,11 +308,12 @@ class UserAccessService
     }
 
     /**
-     * "HomeSaaz <LocationName>" for report file names - every download gets
-     * a location name, admins included. A user scoped to exactly one
-     * location gets that one; anyone with access to several (or an admin,
-     * with access to all) gets the first location in the system's own list,
-     * so the file name is never just the bare brand name.
+     * Just the location name for report file names (no "HomeSaaz" prefix -
+     * removed per client request) - every download gets a location name,
+     * admins included. A user scoped to exactly one location gets that one;
+     * anyone with access to several (or an admin, with access to all) gets
+     * the first location in the system's own list, so the file name is never
+     * just empty.
      */
     public static function reportLocationLabel($user = null): string
     {
@@ -322,14 +323,14 @@ class UserAccessService
         if ($ids !== null && count($ids) === 1) {
             foreach ($locations as $loc) {
                 if ($loc['id'] === $ids[0] && $loc['name'] !== '') {
-                    return 'HomeSaaz ' . $loc['name'];
+                    return $loc['name'];
                 }
             }
         }
 
         foreach ($locations as $loc) {
             if ($loc['name'] !== '') {
-                return 'HomeSaaz ' . $loc['name'];
+                return $loc['name'];
             }
         }
 
@@ -378,7 +379,7 @@ class UserAccessService
 
         foreach (self::allLocations() as $loc) {
             if ($loc['id'] === $locationId && $loc['name'] !== '') {
-                return 'HomeSaaz ' . $loc['name'];
+                return $loc['name'];
             }
         }
 
